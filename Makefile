@@ -229,3 +229,66 @@ ingress: ## Lista todas as rotas de Ingress/Traefik e certificados TLS
 	@kubectl get ingressroutes -A
 	@echo -e "\n$(YELLOW)─── Cert-Manager Certificates ───$(RESET)"
 	@kubectl get certificates -A
+
+##@ Utils
+.PHONY: template
+template: ## Cria e inicializa um novo app a partir do app-template. Uso: make template APP=meu-app [CLUSTER=dev]
+	@APP_NAME=$${APP:-$${app}}; \
+	CLUSTER_NAME=$${CLUSTER:-$${cluster:-dev}}; \
+	if [ -z "$$APP_NAME" ]; then \
+		echo -e "$(RED)Erro: Informe o nome da aplicação. Exemplo: make template APP=meu-app [CLUSTER=dev]$(RESET)"; \
+		exit 1; \
+	fi; \
+	if [ ! -d "clusters/$$CLUSTER_NAME/apps" ]; then \
+		echo -e "$(RED)Erro: O cluster '$$CLUSTER_NAME' não existe ou não possui o diretório 'clusters/$$CLUSTER_NAME/apps'.$(RESET)"; \
+		exit 1; \
+	fi; \
+	TARGET_DIR="clusters/$$CLUSTER_NAME/apps/$$APP_NAME"; \
+	if [ -d "$$TARGET_DIR" ]; then \
+		echo -e "$(YELLOW)Aviso: O diretório '$$TARGET_DIR' já existe.$(RESET)"; \
+	else \
+		echo -e "$(CYAN)Criando diretório '$$TARGET_DIR'...$(RESET)"; \
+		mkdir -p "$$TARGET_DIR"; \
+	fi; \
+	echo -e "$(CYAN)Gerando release.yaml para '$$APP_NAME'...$(RESET)"; \
+	printf "apiVersion: helm.toolkit.fluxcd.io/v2\nkind: HelmRelease\nmetadata:\n  name: %s\n  namespace: flux-system\nspec:\n  releaseName: %s\n  interval: 15m\n  targetNamespace: %s\n  install:\n    createNamespace: true\n  chart:\n    spec:\n      chart: ./charts/app-template\n      sourceRef:\n        kind: GitRepository\n        name: flux-system\n        namespace: flux-system\n  values:\n" "$$APP_NAME" "$$APP_NAME" "$$APP_NAME" > "$$TARGET_DIR/release.yaml"; \
+	sed 's/^/    /' charts/app-template/values.yaml >> "$$TARGET_DIR/release.yaml"; \
+	echo -e "$(CYAN)Gerando kustomization.yaml em '$$TARGET_DIR'...$(RESET)"; \
+	printf "apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources:\n  - release.yaml\n" > "$$TARGET_DIR/kustomization.yaml"; \
+	MAIN_KUSTOMIZATION="clusters/$$CLUSTER_NAME/apps/kustomization.yaml"; \
+	if [ -f "$$MAIN_KUSTOMIZATION" ]; then \
+		if ! grep -q -- "- $$APP_NAME" "$$MAIN_KUSTOMIZATION"; then \
+			echo "  - $$APP_NAME" >> "$$MAIN_KUSTOMIZATION"; \
+			echo -e "$(GREEN)App '$$APP_NAME' registrado em '$$MAIN_KUSTOMIZATION'!$(RESET)"; \
+		fi; \
+	fi; \
+	echo -e "$(GREEN)Template para o app '$$APP_NAME' criado com sucesso em '$$TARGET_DIR'!$(RESET)"; \
+	echo -e "$(YELLOW)Próximos passos:$(RESET)"; \
+	echo -e "  1. Edite os values em '$$TARGET_DIR/release.yaml'"; \
+	echo -e "  2. Sincronize com: make reconcile-apps"
+
+.PHONY: debug-app
+debug-app: ## Diagnostica status, pods e eventos de um app. Uso: make debug-app APP=example-app
+	@APP_NAME=$${APP:-$${app}}; \
+	if [ -z "$$APP_NAME" ]; then \
+		echo -e "$(RED)Erro: Informe o app. Exemplo: make debug-app APP=example-app$(RESET)"; \
+		exit 1; \
+	fi; \
+	echo -e "\n$(YELLOW)─── HelmRelease ($$APP_NAME) ───$(RESET)"; \
+	flux get helmrelease "$$APP_NAME" -n flux-system 2>/dev/null || kubectl get helmrelease "$$APP_NAME" -n flux-system; \
+	echo -e "\n$(YELLOW)─── Pods no namespace ($$APP_NAME) ───$(RESET)"; \
+	kubectl get pods -n "$$APP_NAME"; \
+	echo -e "\n$(YELLOW)─── Eventos recentes ($$APP_NAME) ───$(RESET)"; \
+	kubectl get events -n "$$APP_NAME" --sort-by='.lastTimestamp' | tail -n 10
+
+.PHONY: port-forward
+port-forward: ## Abre port-forward para o Service de um app. Uso: make port-forward APP=example-app [PORT=8080] [TARGET_PORT=80]
+	@APP_NAME=$${APP:-$${app}}; \
+	LOCAL_PORT=$${PORT:-$${port:-8080}}; \
+	REMOTE_PORT=$${TARGET_PORT:-$${target_port:-80}}; \
+	if [ -z "$$APP_NAME" ]; then \
+		echo -e "$(RED)Erro: Informe o app. Exemplo: make port-forward APP=example-app PORT=8080$(RESET)"; \
+		exit 1; \
+	fi; \
+	echo -e "$(CYAN)Redirecionando porta local $$LOCAL_PORT para $$APP_NAME:$$REMOTE_PORT no namespace $$APP_NAME...$(RESET)"; \
+	kubectl port-forward svc/$$APP_NAME $$LOCAL_PORT:$$REMOTE_PORT -n $$APP_NAME
