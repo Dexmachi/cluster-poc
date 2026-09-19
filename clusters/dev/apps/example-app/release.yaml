@@ -4,6 +4,7 @@ metadata:
   name: example-app
   namespace: flux-system
 spec:
+  releaseName: example-app
   interval: 15m
   targetNamespace: example-app
   install:
