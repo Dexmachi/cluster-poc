@@ -27,6 +27,8 @@ spec:
                 - cert-manager
                 - traefik
                 - openbao
+              operations:
+                - CREATE
       exclude:
         any:
           - subjects:
