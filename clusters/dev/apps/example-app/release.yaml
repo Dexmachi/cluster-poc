@@ -1,0 +1,36 @@
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: example-app
+  namespace: flux-system
+spec:
+  interval: 15m
+  targetNamespace: example-app
+  install:
+    createNamespace: true
+  chart:
+    spec:
+      chart: ./charts/app-template
+      sourceRef:
+        kind: GitRepository
+        name: flux-system
+        namespace: flux-system
+  values:
+    image:
+      repository: nginxdemos/hello
+      tag: plain-text
+
+    resources:
+      requests:
+        cpu: 10m
+        memory: 32Mi
+      limits:
+        memory: 64Mi
+
+    ingress:
+      enabled: true
+      host: app.lappis.rocks
+
+    s3:
+      enabled: true
+      bucketName: example-app-storage

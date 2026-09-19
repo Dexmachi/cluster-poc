@@ -1,0 +1,6 @@
+apiVersion: v2
+name: app-template
+description: Generic Cloud-Native App Template for this cluster
+type: application
+version: 1.0.0
+appVersion: "1.0.0"

@@ -1,0 +1,101 @@
+# Default values for app-template.
+replicaCount: 1
+
+image:
+  repository: nginxdemos/hello
+  pullPolicy: IfNotPresent
+  tag: "plain-text"
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+serviceAccount:
+  create: false
+  name: ""
+
+podAnnotations: {}
+podLabels: {}
+
+podSecurityContext: {}
+  # fsGroup: 2000
+
+securityContext: {}
+  # capabilities:
+  #   drop:
+  #   - ALL
+  # readOnlyRootFilesystem: true
+  # runAsNonRoot: true
+  # runAsUser: 1000
+
+service:
+  type: ClusterIP
+  port: 80
+  targetPort: 80
+  name: http
+
+# Ingress via Traefik IngressRoute
+ingress:
+  enabled: false
+  entryPoints:
+    - web
+    - websecure
+  host: ""
+  tls:
+    enabled: true
+    clusterIssuer: letsencrypt-prod
+  middlewares: []
+
+# Object Storage S3 via Rook-Ceph ObjectBucketClaim (OBC)
+s3:
+  enabled: false
+  bucketName: "" # Defaults to fullname if empty
+  storageClassName: ceph-bucket
+
+# Persistent Block Storage via Ceph RBD PVC
+persistence:
+  enabled: false
+  storageClassName: ceph-block
+  accessModes:
+    - ReadWriteOnce
+  size: 5Gi
+  mountPath: /data
+
+# Direct environment variables
+env: []
+  # - name: ENV_VAR_NAME
+  #   value: "value"
+
+# Extra envFrom (ConfigMaps / Secrets)
+envFrom: []
+  # - configMapRef:
+  #     name: my-config
+  # - secretRef:
+  #     name: my-secret
+
+resources:
+  requests:
+    cpu: 10m
+    memory: 32Mi
+  limits:
+    memory: 64Mi
+
+probes:
+  liveness:
+    enabled: false
+    httpGet:
+      path: /
+      port: http
+    initialDelaySeconds: 10
+    periodSeconds: 10
+  readiness:
+    enabled: false
+    httpGet:
+      path: /
+      port: http
+    initialDelaySeconds: 5
+    periodSeconds: 10
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

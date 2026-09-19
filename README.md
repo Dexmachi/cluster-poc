@@ -215,6 +215,109 @@ flowchart LR
 
 ## 6. Guia Operacional do Dia a Dia
 
+### Como criar uma nova aplicação em 1 arquivo (com o `app-template`)
+
+Com o Helm Chart `app-template` integrado ao cluster, você não precisa escrever múltiplos manifestos (`Deployment`, `Service`, `IngressRoute`, `ObjectBucketClaim`, etc.). Basta declarar um único `HelmRelease`:
+
+1. Crie a pasta da sua aplicação (ex: `clusters/dev/apps/meu-app/release.yaml`):
+   ```yaml
+   apiVersion: helm.toolkit.fluxcd.io/v2
+   kind: HelmRelease
+   metadata:
+     name: meu-app
+     namespace: flux-system
+   spec:
+     interval: 15m
+     targetNamespace: meu-app
+     install:
+       createNamespace: true
+     chart:
+       spec:
+         chart: ./charts/app-template
+         sourceRef:
+           kind: GitRepository
+           name: flux-system
+           namespace: flux-system
+     values:
+       image:
+         repository: sua-imagem/app
+         tag: v1.0.0
+       resources:
+         requests:
+           cpu: 50m
+           memory: 64Mi
+         limits:
+           memory: 128Mi
+       ingress:
+         enabled: true
+         host: meu-app.lappis.rocks
+       s3:
+         enabled: true
+   ```
+
+2. Registre a aplicação em `clusters/dev/apps/kustomization.yaml`:
+   ```yaml
+   resources:
+     - example-app
+     - meu-app/release.yaml
+   ```
+
+3. Comite no Git. O Flux CD fará o deploy e provisionará todos os recursos automaticamente!
+
+### Como deployar aplicações de terceiros (via HelmRepository + HelmRelease)
+
+Para ferramentas de mercado ou bancos de dados que já possuem um Helm Chart oficial mantido pela comunidade (ex: Redis, PostgreSQL, Grafana, RabbitMQ), você declara o `HelmRepository` e o `HelmRelease` correspondente:
+
+1. Crie o manifesto na pasta de apps (ex: `clusters/dev/apps/redis/release.yaml`):
+   ```yaml
+   apiVersion: source.toolkit.fluxcd.io/v1
+   kind: HelmRepository
+   metadata:
+     name: bitnami
+     namespace: flux-system
+   spec:
+     interval: 1h
+     url: https://charts.bitnami.com/bitnami
+   ---
+   apiVersion: helm.toolkit.fluxcd.io/v2
+   kind: HelmRelease
+   metadata:
+     name: redis
+     namespace: flux-system
+   spec:
+     interval: 15m
+     targetNamespace: redis
+     install:
+       createNamespace: true
+     chart:
+       spec:
+         chart: redis
+         version: ">= 18.0.0"
+         sourceRef:
+           kind: HelmRepository
+           name: bitnami
+           namespace: flux-system
+     values:
+       # Values oficiais fornecidos pelo chart da Bitnami:
+       architecture: standalone
+       auth:
+         enabled: false
+       master:
+         persistence:
+           enabled: true
+           storageClass: "ceph-block" # Integração direta com o Rook-Ceph do cluster
+           size: 8Gi
+   ```
+
+2. Registre a aplicação em `clusters/dev/apps/kustomization.yaml`:
+   ```yaml
+   resources:
+     - example-app
+     - redis/release.yaml
+   ```
+
+3. Comite no Git e sincronize com o Flux!
+
 ### Como criar e criptografar um novo Secret
 1. Configure seu terminal:
    ```bash
