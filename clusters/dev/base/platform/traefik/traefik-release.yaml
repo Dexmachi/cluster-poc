@@ -41,9 +41,8 @@ spec:
           default: true
         exposedPort: 443
         hostPort: 443
-        http:
-          tls:
-            enabled: true
+        tls:
+          enabled: true
     service:
       enabled: true
       type: ClusterIP
