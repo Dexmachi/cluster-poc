@@ -1,0 +1,134 @@
+{{- range .Values.extraDeployments }}
+{{- if (default true .enabled) }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "app-template.fullname" $ }}-{{ .name }}
+  labels:
+    {{- include "app-template.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ .name }}
+spec:
+  replicas: {{ .replicaCount | default 1 }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "app-template.name" $ }}-{{ .name }}
+      app.kubernetes.io/instance: {{ $.Release.Name }}
+  template:
+    metadata:
+      {{- with (default $.Values.podAnnotations .podAnnotations) }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      labels:
+        app.kubernetes.io/name: {{ include "app-template.name" $ }}-{{ .name }}
+        app.kubernetes.io/instance: {{ $.Release.Name }}
+        app.kubernetes.io/component: {{ .name }}
+        {{- with (default $.Values.podLabels .podLabels) }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- with (default $.Values.imagePullSecrets .imagePullSecrets) }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if $.Values.serviceAccount.create }}
+      serviceAccountName: {{ include "app-template.fullname" $ }}
+      {{- else if $.Values.serviceAccount.name }}
+      serviceAccountName: {{ $.Values.serviceAccount.name }}
+      {{- end }}
+      {{- with (default $.Values.podSecurityContext .podSecurityContext) }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: {{ .name }}
+          {{- with (default $.Values.securityContext .securityContext) }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- $imageRepo := (default $.Values.image.repository (and .image .image.repository)) }}
+          {{- $imageTag := (default (default $.Chart.AppVersion $.Values.image.tag) (and .image .image.tag)) }}
+          {{- $imagePullPolicy := (default $.Values.image.pullPolicy (and .image .image.pullPolicy)) }}
+          image: "{{ $imageRepo }}:{{ $imageTag }}"
+          imagePullPolicy: {{ $imagePullPolicy }}
+          {{- if .command }}
+          command:
+            {{- toYaml .command | nindent 12 }}
+          {{- end }}
+          {{- if .args }}
+          args:
+            {{- toYaml .args | nindent 12 }}
+          {{- end }}
+          {{- if .probes }}
+            {{- if and .probes.liveness .probes.liveness.enabled }}
+          livenessProbe:
+            {{- toYaml (omit .probes.liveness "enabled") | nindent 12 }}
+            {{- end }}
+            {{- if and .probes.readiness .probes.readiness.enabled }}
+          readinessProbe:
+            {{- toYaml (omit .probes.readiness "enabled") | nindent 12 }}
+            {{- end }}
+          {{- end }}
+          {{- with (default $.Values.resources .resources) }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- $envList := list }}
+          {{- if (default true .inheritEnv) }}
+            {{- $envList = concat $envList (default list $.Values.env) }}
+          {{- end }}
+          {{- if .env }}
+            {{- $envList = concat $envList .env }}
+          {{- end }}
+          {{- if $envList }}
+          env:
+            {{- toYaml $envList | nindent 12 }}
+          {{- end }}
+          {{- $hasS3 := and $.Values.s3.enabled (default true .inheritS3) }}
+          {{- $envFromList := list }}
+          {{- if (default true .inheritEnvFrom) }}
+            {{- $envFromList = concat $envFromList (default list $.Values.envFrom) }}
+          {{- end }}
+          {{- if .envFrom }}
+            {{- $envFromList = concat $envFromList .envFrom }}
+          {{- end }}
+          {{- if or $hasS3 $envFromList }}
+          envFrom:
+            {{- if $hasS3 }}
+            - configMapRef:
+                name: {{ include "app-template.bucketName" $ }}
+                optional: true
+            - secretRef:
+                name: {{ include "app-template.bucketName" $ }}
+                optional: true
+            {{- end }}
+            {{- if $envFromList }}
+              {{- toYaml $envFromList | nindent 12 }}
+            {{- end }}
+          {{- end }}
+          {{- if and .persistence .persistence.enabled }}
+          volumeMounts:
+            - name: data
+              mountPath: {{ .persistence.mountPath | default "/data" }}
+          {{- end }}
+      {{- if and .persistence .persistence.enabled }}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ .persistence.existingClaim | default (include "app-template.fullname" $) }}
+      {{- end }}
+      {{- with (default $.Values.nodeSelector .nodeSelector) }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with (default $.Values.affinity .affinity) }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with (default $.Values.tolerations .tolerations) }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}
+{{- end }}

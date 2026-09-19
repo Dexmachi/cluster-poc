@@ -106,3 +106,34 @@ probes:
 nodeSelector: {}
 tolerations: []
 affinity: {}
+
+# Extra Deployments (Workers, Queue Consumers, Background Processors)
+# Suporta criação de deployments adicionais compartilhando ou sobrescrevendo configurações do app principal
+extraDeployments: []
+  # - name: worker
+  #   enabled: true
+  #   replicaCount: 1
+  #   image:
+  #     repository: "" # Opcional: herda do root se vazio
+  #     tag: ""        # Opcional: herda do root se vazio
+  #   command:
+  #     - celery
+  #     - -A
+  #     - app.worker
+  #     - worker
+  #     - -l
+  #     - info
+  #   args: []
+  #   inheritEnv: true     # Herda as variáveis 'env' globais
+  #   inheritEnvFrom: true # Herda 'envFrom' globais
+  #   inheritS3: true      # Injeta credenciais do S3 se s3.enabled=true
+  #   resources:
+  #     requests:
+  #       cpu: 50m
+  #       memory: 64Mi
+  #     limits:
+  #       memory: 128Mi
+  #   persistence:
+  #     enabled: false
+  #     mountPath: /data
+  #     existingClaim: "" # Se vazio, monta o PVC principal do app (se criado)

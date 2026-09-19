@@ -284,6 +284,22 @@ Com o Helm Chart `app-template` integrado ao cluster, você não precisa escreve
          allowFromNamespaces: # Opcional: autoriza comunicação direta vinda de outros namespaces
            - app-a
            - backend
+       extraDeployments: # Opcional: workers, consumidores de fila, schedulers
+         - name: worker
+           replicaCount: 2
+           command:
+             - celery
+             - -A
+             - app.worker
+             - worker
+             - -l
+             - info
+           resources:
+             requests:
+               cpu: 50m
+               memory: 64Mi
+             limits:
+               memory: 128Mi
    ```
 
 2. Registre a aplicação em `clusters/dev/apps/kustomization.yaml`:
