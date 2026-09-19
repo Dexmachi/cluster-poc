@@ -1,0 +1,15 @@
+{{- if and .Values.ingress.enabled .Values.ingress.tls .Values.ingress.tls.enabled .Values.ingress.tls.clusterIssuer -}}
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ include "app-template.fullname" . }}-tls
+  labels:
+    {{- include "app-template.labels" . | nindent 4 }}
+spec:
+  secretName: {{ include "app-template.fullname" . }}-tls
+  issuerRef:
+    name: {{ .Values.ingress.tls.clusterIssuer }}
+    kind: ClusterIssuer
+  dnsNames:
+    - {{ .Values.ingress.host }}
+{{- end }}
