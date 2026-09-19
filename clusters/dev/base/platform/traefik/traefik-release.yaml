@@ -40,8 +40,6 @@ spec:
         expose:
           default: true
         exposedPort: 443
-        tls:
-          enabled: true
     service:
       enabled: true
       type: NodePort
