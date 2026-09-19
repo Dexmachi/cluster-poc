@@ -42,7 +42,9 @@ spec:
         message: "Operacao bloqueada: Nao e permitido criar workloads manuais em namespaces de infraestrutura de base."
         deny:
           conditions:
-            any:
+            all:
               - key: "{{ request.userInfo.username }}"
-                operator: NotEquals
-                value: "system:serviceaccount:flux-system:helm-controller"
+                operator: NotIn
+                value:
+                  - "system:serviceaccount:flux-system:helm-controller"
+                  - "system:serviceaccount:flux-system:kustomize-controller"
