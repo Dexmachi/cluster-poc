@@ -3,4 +3,5 @@ kind: Kustomization
 resources:
   - repo.yaml
   - bucket.yaml
+  - secret.yaml
   - release.yaml
