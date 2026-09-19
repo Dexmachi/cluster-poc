@@ -61,6 +61,13 @@ persistence:
   size: 5Gi
   mountPath: /data
 
+# NetworkPolicy para autorizar comunicação direta entre namespaces
+networkPolicy:
+  enabled: false
+  allowFromNamespaces: []
+    # - app-a
+    # - backend
+
 # Direct environment variables
 env: []
   # - name: ENV_VAR_NAME

@@ -149,7 +149,8 @@ flowchart TD
 ### A. Governança e Isolamento com Kyverno
 1. **Semantic Layers Enforcement:** Impede que pods de camadas públicas/base se comuniquem diretamente com bancos ou secrets de aplicações sem passar pelas camadas autorizadas.
 2. **Auto Namespace Onboarding:** Ao criar qualquer novo namespace, o Kyverno injeta automaticamente:
-   * `NetworkPolicy` com isolamento padrão (`default-isolation`).
+   * `NetworkPolicy` com isolamento padrão (`default-isolation`), permitindo apenas tráfego vindo do Traefik Ingress e comunicação interna entre pods do mesmo namespace.
+   * Regra de **Cross-Namespace dinâmico** (`allow-cross-namespace`): Detecta automaticamente a label `allow-traffic-from: "<origem>"` no Namespace e gera a liberação de rede correspondente.
    * `ResourceQuota` com limites padrão de CPU e Memória para evitar starvation do nó.
 
 ### B. Storage Unificado com Rook-Ceph
@@ -252,7 +253,11 @@ Com o Helm Chart `app-template` integrado ao cluster, você não precisa escreve
          enabled: true
          host: meu-app.lappis.rocks
        s3:
-         enabled: true
+         enabled: true # Cria automaticamente o bucket no Ceph e injeta credenciais no pod
+       networkPolicy:
+         allowFromNamespaces: # Opcional: autoriza comunicação direta vinda de outros namespaces
+           - app-a
+           - backend
    ```
 
 2. Registre a aplicação em `clusters/dev/apps/kustomization.yaml`:
@@ -317,6 +322,31 @@ Para ferramentas de mercado ou bancos de dados que já possuem um Helm Chart ofi
    ```
 
 3. Comite no Git e sincronize com o Flux!
+
+### Como autorizar comunicação direta entre Namespaces (Cross-Namespace)
+
+Por padrão, a política de governança bloqueia chamadas diretas entre namespaces diferentes (evitando movimento lateral de possíveis atacantes). Caso um `app-b` precise receber requisições internas diretas vindas do `app-a`, você pode autorizar de duas formas:
+
+#### Opção 1: Declarando no `release.yaml` do App (via `app-template`)
+Basta adicionar a seção `networkPolicy.allowFromNamespaces`:
+```yaml
+values:
+  networkPolicy:
+    allowFromNamespaces:
+      - app-a
+      - backend
+```
+
+#### Opção 2: Adicionando a Label no Namespace (via Kyverno)
+O Kyverno detecta a label `allow-traffic-from` e cria a `NetworkPolicy` de liberação automaticamente:
+```yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: app-b
+  labels:
+    allow-traffic-from: "app-a"
+```
 
 ### Como criar e criptografar um novo Secret
 1. Configure seu terminal:

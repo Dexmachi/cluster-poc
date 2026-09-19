@@ -1,0 +1,23 @@
+{{- if or (and .Values.networkPolicy .Values.networkPolicy.enabled) (and .Values.networkPolicy .Values.networkPolicy.allowFromNamespaces) -}}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "app-template.fullname" . }}-network-policy
+  labels:
+    {{- include "app-template.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "app-template.selectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+  ingress:
+    {{- if .Values.networkPolicy.allowFromNamespaces }}
+    - from:
+        {{- range .Values.networkPolicy.allowFromNamespaces }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ . | quote }}
+        {{- end }}
+    {{- end }}
+{{- end }}
