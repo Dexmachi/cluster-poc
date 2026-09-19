@@ -149,9 +149,12 @@ flowchart TD
 ### A. Governança e Isolamento com Kyverno
 1. **Semantic Layers Enforcement:** Impede que pods de camadas públicas/base se comuniquem diretamente com bancos ou secrets de aplicações sem passar pelas camadas autorizadas.
 2. **Auto Namespace Onboarding:** Ao criar qualquer novo namespace, o Kyverno injeta automaticamente:
-   * `NetworkPolicy` com isolamento padrão (`default-isolation`), permitindo apenas tráfego vindo do Traefik Ingress e comunicação interna entre pods do mesmo namespace.
-   * Regra de **Cross-Namespace dinâmico** (`allow-cross-namespace`): Detecta automaticamente a label `allow-traffic-from: "<origem>"` no Namespace e gera a liberação de rede correspondente.
-   * `ResourceQuota` com limites padrão de CPU e Memória para evitar starvation do nó.
+   * **Isolamento de Rede Padrão (`default-isolation`):** Bloqueia conexões não autorizadas, permitindo apenas tráfego vindo do Traefik Ingress e pods do mesmo namespace.
+   * **Cross-Namespace Dinâmico (`allow-cross-namespace`):** Detecta a label `allow-traffic-from: "<origem>"` no Namespace e gera a liberação de rede correspondente.
+   * **RBAC Granular Automático (Integração com Teleport):**
+     * **`view` (`<ns>-view` & `<ns>-view-binding`):** Leitura de logs (`pods/log`), status, describe, eventos, configs e ingressos. Vinculado ao grupo `teleport:<ns>:view`.
+     * **`dev` (`<ns>-dev` & `<ns>-dev-binding`):** Permissões de `view` + `pods/exec`, `pods/portforward`, restart de deployments/statefulsets, create/delete de pods e jobs de debug. Vinculado ao grupo `teleport:<ns>:dev`.
+     * **`admin` (`<ns>-admin-binding`):** Acesso administrativo completo ao namespace vinculado ao ClusterRole `admin` e ao grupo `teleport:<ns>:admin`.
 
 ### B. Storage Unificado com Rook-Ceph
 * **Block Storage (`ceph-block`):** RWO provisionado via RBD. Utilizado pelo OpenBao e bancos de dados.
@@ -206,11 +209,34 @@ flowchart LR
   * **Políticas de Replicação:** Habilitar espelhamento de dados (RBD Mirroring / RGW Multisite) para garantir RPO/RTO mínimos em cenários de desastre catastrófico.
 
 ### E. Acesso Seguro, Identidade e Auditoria com Teleport (Out-of-Band)
-* **Zero-Trust Access:** O Teleport gerencia o acesso centralizado e auditado para sessões SSH nos nós bare-metal e conexões autenticadas à API do Kubernetes e via HTTPS, tirando a dependência de VPNs para gerenciar o cluster (`tsh login`, `tsh kube login`).
+* **Zero-Trust Access:** O Teleport gerencia o acesso centralizado e auditado para sessões SSH nos nós bare-metal e conexões autenticadas à API do Kubernetes (`tsh login`, `tsh kube login`).
 * **Arquitetura Out-of-Band (Externo ao Cluster):**
   * O plano de controle do Teleport (*Auth & Proxy Service*) é provisionado **fora do cluster Kubernetes** (em infraestrutura/VM isolada ou serviço gerenciado dedicado).
   * **Decisão de Resiliência:** Manter o Teleport desacoplado do ciclo de vida do cluster garante acesso *Break-Glass*. Mesmo em caso de pane catastrófica no Kubernetes, falhas de CNI ou indisponibilidade do Traefik, os operadores e mantenedores conseguem acessar com segurança os nós bare-metal para diagnóstico e restauração.
-  * **Conexão com o Cluster:** O cluster se comunica com o Teleport via agente reverso (`teleport-kube-agent` / kubeconfig) em conexão puramente de saída (*outbound-only*), eliminando a necessidade de expor portas de gerenciamento ou túneis SSH tradicionais para a internet.
+  * **Conexão com o Cluster:** O cluster se comunica com o Teleport via agente reverso (`teleport-kube-agent` / kubeconfig) em conexão puramente de saída (*outbound-only*).
+
+#### Mapeamento de Roles do Teleport no Kubernetes
+Com o onboarding automático do Kyverno, ao criar qualquer namespace (ex: `example-app`), você pode criar roles no Teleport que concedem permissões cirúrgicas sem tocar no Kubernetes:
+
+```yaml
+# Exemplo de Role no Teleport para o time de desenvolvimento da aplicação
+kind: role
+version: v7
+metadata:
+  name: dev-example-app
+spec:
+  allow:
+    kubernetes_groups:
+      - "teleport:example-app:dev"
+    kubernetes_labels:
+      env: "dev"
+```
+
+| Role K8s Gerada | Grupo Teleport Mapeado | Permissões |
+| :--- | :--- | :--- |
+| `<ns>-view` | `teleport:<ns>:view` | `logs`, `describe`, `get`, `events`, status de pods e ingressos. |
+| `<ns>-dev` | `teleport:<ns>:dev` | Permissões de `view` + `kubectl exec`, `port-forward`, rollout restart e delete de pods para debug. |
+| `admin` | `teleport:<ns>:admin` | Acesso total e gerenciamento de recursos no escopo exclusivo do namespace. |
 
 ---
 

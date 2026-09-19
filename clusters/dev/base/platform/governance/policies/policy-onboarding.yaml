@@ -26,6 +26,7 @@ spec:
                 - openbao
                 - default
       generate:
+        generateExisting: true
         apiVersion: networking.k8s.io/v1
         kind: NetworkPolicy
         name: default-isolation
@@ -69,6 +70,7 @@ spec:
                 - openbao
                 - default
       generate:
+        generateExisting: true
         apiVersion: networking.k8s.io/v1
         kind: NetworkPolicy
         name: allow-cross-namespace
@@ -84,3 +86,125 @@ spec:
                   - namespaceSelector:
                       matchLabels:
                         kubernetes.io/metadata.name: "{{ request.object.metadata.labels.\"allow-traffic-from\" }}"
+
+    - name: generate-view-role
+      match:
+        any:
+          - resources:
+              kinds:
+                - Namespace
+      generate:
+        generateExisting: true
+        apiVersion: rbac.authorization.k8s.io/v1
+        kind: Role
+        name: "{{ request.object.metadata.name }}-view"
+        namespace: "{{ request.object.metadata.name }}"
+        synchronize: true
+        data:
+          rules:
+            - apiGroups: ["", "apps", "batch", "networking.k8s.io", "traefik.io", "ceph.rook.io", "objectbucket.io"]
+              resources: ["pods", "pods/log", "pods/status", "services", "configmaps", "persistentvolumeclaims", "deployments", "statefulsets", "daemonsets", "replicasets", "jobs", "cronjobs", "ingresses", "ingressroutes", "middlewares", "objectbucketclaims", "events"]
+              verbs: ["get", "list", "watch"]
+
+    - name: generate-view-rolebinding
+      match:
+        any:
+          - resources:
+              kinds:
+                - Namespace
+      generate:
+        generateExisting: true
+        apiVersion: rbac.authorization.k8s.io/v1
+        kind: RoleBinding
+        name: "{{ request.object.metadata.name }}-view-binding"
+        namespace: "{{ request.object.metadata.name }}"
+        synchronize: true
+        data:
+          roleRef:
+            apiGroup: rbac.authorization.k8s.io
+            kind: Role
+            name: "{{ request.object.metadata.name }}-view"
+          subjects:
+            - kind: Group
+              name: "teleport:{{ request.object.metadata.name }}:view"
+              apiGroup: rbac.authorization.k8s.io
+
+    - name: generate-dev-role
+      match:
+        any:
+          - resources:
+              kinds:
+                - Namespace
+      generate:
+        generateExisting: true
+        apiVersion: rbac.authorization.k8s.io/v1
+        kind: Role
+        name: "{{ request.object.metadata.name }}-dev"
+        namespace: "{{ request.object.metadata.name }}"
+        synchronize: true
+        data:
+          rules:
+            - apiGroups: ["", "apps", "batch", "networking.k8s.io", "traefik.io", "ceph.rook.io", "objectbucket.io"]
+              resources: ["*"]
+              verbs: ["get", "list", "watch"]
+            - apiGroups: [""]
+              resources: ["pods/portforward", "pods/exec"]
+              verbs: ["create", "get"]
+            - apiGroups: [""]
+              resources: ["pods"]
+              verbs: ["get", "list", "watch", "create", "delete", "patch"]
+            - apiGroups: ["apps"]
+              resources: ["deployments", "statefulsets", "replicasets"]
+              verbs: ["get", "list", "watch", "update", "patch"]
+            - apiGroups: ["batch"]
+              resources: ["jobs", "cronjobs"]
+              verbs: ["get", "list", "watch", "create", "delete", "patch", "update"]
+            - apiGroups: [""]
+              resources: ["configmaps", "persistentvolumeclaims"]
+              verbs: ["get", "list", "watch", "create", "update", "patch"]
+
+    - name: generate-dev-rolebinding
+      match:
+        any:
+          - resources:
+              kinds:
+                - Namespace
+      generate:
+        generateExisting: true
+        apiVersion: rbac.authorization.k8s.io/v1
+        kind: RoleBinding
+        name: "{{ request.object.metadata.name }}-dev-binding"
+        namespace: "{{ request.object.metadata.name }}"
+        synchronize: true
+        data:
+          roleRef:
+            apiGroup: rbac.authorization.k8s.io
+            kind: Role
+            name: "{{ request.object.metadata.name }}-dev"
+          subjects:
+            - kind: Group
+              name: "teleport:{{ request.object.metadata.name }}:dev"
+              apiGroup: rbac.authorization.k8s.io
+
+    - name: generate-admin-rolebinding
+      match:
+        any:
+          - resources:
+              kinds:
+                - Namespace
+      generate:
+        generateExisting: true
+        apiVersion: rbac.authorization.k8s.io/v1
+        kind: RoleBinding
+        name: "{{ request.object.metadata.name }}-admin-binding"
+        namespace: "{{ request.object.metadata.name }}"
+        synchronize: true
+        data:
+          roleRef:
+            apiGroup: rbac.authorization.k8s.io
+            kind: ClusterRole
+            name: admin
+          subjects:
+            - kind: Group
+              name: "teleport:{{ request.object.metadata.name }}:admin"
+              apiGroup: rbac.authorization.k8s.io
