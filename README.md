@@ -51,14 +51,14 @@ flowchart TD
 
     KustomizeCtrl -->|01-governance| Phase01
     Phase01 -->|01-governance-policies| Policies
-    Policies -->|02-storage-operator| RookOp
+    Phase01 -->|02-storage-operator| RookOp
+    Phase01 -->|03-platform| Edge
     RookOp -->|02-storage-cluster| CephCluster
     CephCluster --> RBD & RGW
-    Phase02 -->|03-platform| Edge
-    Edge -->|04-security| Phase04
+    CephCluster -->|04-security| Phase04
+    CephCluster & Edge -->|05-apps| Phase05
     RBD -.->|PVC RBD 5Gi| OpenBao
     RGW -.->|Bucket S3| Velero
-    Phase04 -->|05-apps| Phase05
     RBD -.-> PVC
     RGW -.-> OBC
     Traefik -.->|IngressRoute| Apps

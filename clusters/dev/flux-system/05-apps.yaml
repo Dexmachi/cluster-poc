@@ -4,11 +4,13 @@ metadata:
   name: 05-apps
   namespace: flux-system
 spec:
-  interval: 10m
+  interval: 1m
+  retryInterval: 20s
   path: ./clusters/dev/apps
   prune: true
   dependsOn:
-    - name: 04-security
+    - name: 02-storage-cluster
+    - name: 03-platform
   sourceRef:
     kind: GitRepository
     name: flux-system

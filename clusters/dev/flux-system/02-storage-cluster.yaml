@@ -4,7 +4,8 @@ metadata:
   name: 02-storage-cluster
   namespace: flux-system
 spec:
-  interval: 10m
+  interval: 2m
+  retryInterval: 30s
   path: ./clusters/dev/base/storage/rook-ceph-cluster
   prune: true
   dependsOn:
