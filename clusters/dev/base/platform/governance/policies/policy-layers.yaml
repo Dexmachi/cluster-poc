@@ -38,6 +38,27 @@ spec:
               - kind: ServiceAccount
                 name: kustomize-controller
                 namespace: flux-system
+              - kind: ServiceAccount
+                name: "*"
+                namespace: rook-ceph
+              - kind: ServiceAccount
+                name: "*"
+                namespace: kube-system
+              - kind: ServiceAccount
+                name: "*"
+                namespace: cert-manager
+              - kind: ServiceAccount
+                name: "*"
+                namespace: kyverno
+              - kind: ServiceAccount
+                name: "*"
+                namespace: openbao
+              - kind: ServiceAccount
+                name: "*"
+                namespace: traefik
+              - kind: ServiceAccount
+                name: "*"
+                namespace: velero
       validate:
         message: "Operacao bloqueada: Nao e permitido criar workloads manuais em namespaces de infraestrutura de base."
         deny:
@@ -48,3 +69,10 @@ spec:
                 value:
                   - "system:serviceaccount:flux-system:helm-controller"
                   - "system:serviceaccount:flux-system:kustomize-controller"
+                  - "system:serviceaccount:rook-ceph:*"
+                  - "system:serviceaccount:kube-system:*"
+                  - "system:serviceaccount:cert-manager:*"
+                  - "system:serviceaccount:kyverno:*"
+                  - "system:serviceaccount:openbao:*"
+                  - "system:serviceaccount:traefik:*"
+                  - "system:serviceaccount:velero:*"
