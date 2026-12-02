@@ -1,4 +1,4 @@
-# Ch-aOS Cluster — Enterprise GitOps & Cloud-Native Architecture
+# Cluster — Cloud-Native Architecture
 
 Este repositório contém a infraestrutura como código (IaC) e a configuração declarativa do cluster Kubernetes gerenciado via **GitOps (Flux CD v2)**. 
 ---
