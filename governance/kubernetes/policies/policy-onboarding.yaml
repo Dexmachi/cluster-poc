@@ -1,0 +1,439 @@
+# Onboarding automático de namespaces de aplicação.
+#
+# Para cada namespace novo que não seja de sistema:
+# - NetworkPolicy "default-isolation" com default-deny de ingress E de egress (item 3).
+#   Ficam liberados:
+#     ingress: Traefik e pods do mesmo namespace;
+#     egress:  pods do mesmo namespace e DNS (kube-system:53).
+#   Saída para a internet, outros namespaces ou IPs externos (bancos em VMs etc.) precisa
+#   ser liberada explicitamente: via app-template (networkPolicy.egress) ou pelo label
+#   allow-traffic-from (abaixo).
+# - Label "allow-traffic-from: <origem>": gera o ingress no destino E o egress correspondente
+#   no namespace de origem.
+# - RBAC para os grupos do Teleport (<ns>-view, <ns>-dev, admin) e para a SA de deploy do
+#   Flux (apps-deployer).
+#
+# Namespaces de sistema NÃO recebem nada disso (item 7). O acesso a eles é explícito,
+# cluster-wide e auditável: ver ../platform-rbac.yaml.
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: auto-namespace-onboarding
+  annotations:
+    policies.kyverno.io/title: Auto Namespace Onboarding
+    policies.kyverno.io/category: Multi-Tenancy & Security
+spec:
+  rules:
+    - name: generate-default-network-policy
+      match:
+        any:
+          - resources:
+              kinds:
+                - Namespace
+      exclude:
+        any:
+          - resources:
+              namespaces:
+                - kube-system
+                - kube-public
+                - kube-node-lease
+                - default
+                - flux-system
+                - kyverno
+                - rook-ceph
+                - cert-manager
+                - traefik
+                - openbao
+                - velero
+                - teleport
+      generate:
+        generateExisting: true
+        apiVersion: networking.k8s.io/v1
+        kind: NetworkPolicy
+        name: default-isolation
+        namespace: "{{ request.object.metadata.name }}"
+        synchronize: true
+        data:
+          spec:
+            podSelector: {}
+            policyTypes:
+              - Ingress
+              - Egress
+            ingress:
+              # Tráfego vindo do Traefik Ingress Controller
+              - from:
+                  - namespaceSelector:
+                      matchLabels:
+                        kubernetes.io/metadata.name: traefik
+              # Tráfego interno entre pods do mesmo namespace
+              - from:
+                  - podSelector: {}
+            egress:
+              # Pods do mesmo namespace
+              - to:
+                  - podSelector: {}
+              # DNS do cluster
+              - to:
+                  - namespaceSelector:
+                      matchLabels:
+                        kubernetes.io/metadata.name: kube-system
+                ports:
+                  - protocol: UDP
+                    port: 53
+                  - protocol: TCP
+                    port: 53
+
+    - name: generate-cross-namespace-ingress
+      match:
+        any:
+          - resources:
+              kinds:
+                - Namespace
+              selector:
+                matchExpressions:
+                  - key: allow-traffic-from
+                    operator: Exists
+      exclude:
+        any:
+          - resources:
+              namespaces:
+                - kube-system
+                - kube-public
+                - kube-node-lease
+                - default
+                - flux-system
+                - kyverno
+                - rook-ceph
+                - cert-manager
+                - traefik
+                - openbao
+                - velero
+                - teleport
+      generate:
+        generateExisting: true
+        apiVersion: networking.k8s.io/v1
+        kind: NetworkPolicy
+        name: allow-cross-namespace
+        namespace: "{{ request.object.metadata.name }}"
+        synchronize: true
+        data:
+          spec:
+            podSelector: {}
+            policyTypes:
+              - Ingress
+            ingress:
+              - from:
+                  - namespaceSelector:
+                      matchLabels:
+                        kubernetes.io/metadata.name: "{{ request.object.metadata.labels.\"allow-traffic-from\" }}"
+
+    # Com egress default-deny, a origem também precisa poder sair em direção ao destino.
+    # A NetworkPolicy é gerada no namespace de origem (que precisa existir).
+    - name: generate-cross-namespace-egress
+      match:
+        any:
+          - resources:
+              kinds:
+                - Namespace
+              selector:
+                matchExpressions:
+                  - key: allow-traffic-from
+                    operator: Exists
+      exclude:
+        any:
+          - resources:
+              namespaces:
+                - kube-system
+                - kube-public
+                - kube-node-lease
+                - default
+                - flux-system
+                - kyverno
+                - rook-ceph
+                - cert-manager
+                - traefik
+                - openbao
+                - velero
+                - teleport
+      preconditions:
+        all:
+          # Nunca gerar política dentro de um namespace de sistema
+          - key: "{{ request.object.metadata.labels.\"allow-traffic-from\" }}"
+            operator: AnyNotIn
+            value:
+              - kube-system
+              - kube-public
+              - kube-node-lease
+              - default
+              - flux-system
+              - kyverno
+              - rook-ceph
+              - cert-manager
+              - traefik
+              - openbao
+              - velero
+              - teleport
+      generate:
+        generateExisting: true
+        apiVersion: networking.k8s.io/v1
+        kind: NetworkPolicy
+        name: "allow-egress-to-{{ request.object.metadata.name }}"
+        namespace: "{{ request.object.metadata.labels.\"allow-traffic-from\" }}"
+        synchronize: true
+        data:
+          spec:
+            podSelector: {}
+            policyTypes:
+              - Egress
+            egress:
+              - to:
+                  - namespaceSelector:
+                      matchLabels:
+                        kubernetes.io/metadata.name: "{{ request.object.metadata.name }}"
+
+    - name: generate-view-role
+      match:
+        any:
+          - resources:
+              kinds:
+                - Namespace
+      exclude:
+        any:
+          - resources:
+              namespaces:
+                - kube-system
+                - kube-public
+                - kube-node-lease
+                - default
+                - flux-system
+                - kyverno
+                - rook-ceph
+                - cert-manager
+                - traefik
+                - openbao
+                - velero
+                - teleport
+      generate:
+        generateExisting: true
+        apiVersion: rbac.authorization.k8s.io/v1
+        kind: Role
+        name: "{{ request.object.metadata.name }}-view"
+        namespace: "{{ request.object.metadata.name }}"
+        synchronize: true
+        data:
+          rules:
+            - apiGroups: ["", "apps", "batch", "networking.k8s.io", "traefik.io"]
+              resources: ["pods", "pods/log", "pods/status", "services", "endpoints", "configmaps", "persistentvolumeclaims", "deployments", "statefulsets", "daemonsets", "replicasets", "jobs", "cronjobs", "ingresses", "networkpolicies", "ingressroutes", "middlewares", "events"]
+              verbs: ["get", "list", "watch"]
+
+    - name: generate-view-rolebinding
+      match:
+        any:
+          - resources:
+              kinds:
+                - Namespace
+      exclude:
+        any:
+          - resources:
+              namespaces:
+                - kube-system
+                - kube-public
+                - kube-node-lease
+                - default
+                - flux-system
+                - kyverno
+                - rook-ceph
+                - cert-manager
+                - traefik
+                - openbao
+                - velero
+                - teleport
+      generate:
+        generateExisting: true
+        apiVersion: rbac.authorization.k8s.io/v1
+        kind: RoleBinding
+        name: "{{ request.object.metadata.name }}-view-binding"
+        namespace: "{{ request.object.metadata.name }}"
+        synchronize: true
+        data:
+          roleRef:
+            apiGroup: rbac.authorization.k8s.io
+            kind: Role
+            name: "{{ request.object.metadata.name }}-view"
+          subjects:
+            - kind: Group
+              name: "teleport:{{ request.object.metadata.name }}:view"
+              apiGroup: rbac.authorization.k8s.io
+
+    # "dev": view + debug. Antes usava resources: ["*"] no core group, o que incluía
+    # leitura de Secrets. Agora os recursos estão listados e Secrets ficam de fora.
+    # Com PSA "restricted" no namespace, o "pods: create" deste role não permite hostPath,
+    # hostNetwork nem privileged.
+    - name: generate-dev-role
+      match:
+        any:
+          - resources:
+              kinds:
+                - Namespace
+      exclude:
+        any:
+          - resources:
+              namespaces:
+                - kube-system
+                - kube-public
+                - kube-node-lease
+                - default
+                - flux-system
+                - kyverno
+                - rook-ceph
+                - cert-manager
+                - traefik
+                - openbao
+                - velero
+                - teleport
+      generate:
+        generateExisting: true
+        apiVersion: rbac.authorization.k8s.io/v1
+        kind: Role
+        name: "{{ request.object.metadata.name }}-dev"
+        namespace: "{{ request.object.metadata.name }}"
+        synchronize: true
+        data:
+          rules:
+            - apiGroups: ["", "apps", "batch", "networking.k8s.io", "traefik.io"]
+              resources: ["pods", "pods/log", "pods/status", "services", "endpoints", "configmaps", "persistentvolumeclaims", "deployments", "statefulsets", "daemonsets", "replicasets", "jobs", "cronjobs", "ingresses", "networkpolicies", "ingressroutes", "middlewares", "events"]
+              verbs: ["get", "list", "watch"]
+            - apiGroups: [""]
+              resources: ["pods/portforward", "pods/exec"]
+              verbs: ["create", "get"]
+            - apiGroups: [""]
+              resources: ["pods"]
+              verbs: ["create", "delete", "patch"]
+            - apiGroups: ["apps"]
+              resources: ["deployments", "statefulsets", "replicasets"]
+              verbs: ["update", "patch"]
+            - apiGroups: ["batch"]
+              resources: ["jobs", "cronjobs"]
+              verbs: ["create", "delete", "patch", "update"]
+            - apiGroups: [""]
+              resources: ["configmaps", "persistentvolumeclaims"]
+              verbs: ["create", "update", "patch"]
+
+    - name: generate-dev-rolebinding
+      match:
+        any:
+          - resources:
+              kinds:
+                - Namespace
+      exclude:
+        any:
+          - resources:
+              namespaces:
+                - kube-system
+                - kube-public
+                - kube-node-lease
+                - default
+                - flux-system
+                - kyverno
+                - rook-ceph
+                - cert-manager
+                - traefik
+                - openbao
+                - velero
+                - teleport
+      generate:
+        generateExisting: true
+        apiVersion: rbac.authorization.k8s.io/v1
+        kind: RoleBinding
+        name: "{{ request.object.metadata.name }}-dev-binding"
+        namespace: "{{ request.object.metadata.name }}"
+        synchronize: true
+        data:
+          roleRef:
+            apiGroup: rbac.authorization.k8s.io
+            kind: Role
+            name: "{{ request.object.metadata.name }}-dev"
+          subjects:
+            - kind: Group
+              name: "teleport:{{ request.object.metadata.name }}:dev"
+              apiGroup: rbac.authorization.k8s.io
+
+    - name: generate-admin-rolebinding
+      match:
+        any:
+          - resources:
+              kinds:
+                - Namespace
+      exclude:
+        any:
+          - resources:
+              namespaces:
+                - kube-system
+                - kube-public
+                - kube-node-lease
+                - default
+                - flux-system
+                - kyverno
+                - rook-ceph
+                - cert-manager
+                - traefik
+                - openbao
+                - velero
+                - teleport
+      generate:
+        generateExisting: true
+        apiVersion: rbac.authorization.k8s.io/v1
+        kind: RoleBinding
+        name: "{{ request.object.metadata.name }}-admin-binding"
+        namespace: "{{ request.object.metadata.name }}"
+        synchronize: true
+        data:
+          roleRef:
+            apiGroup: rbac.authorization.k8s.io
+            kind: ClusterRole
+            name: admin
+          subjects:
+            - kind: Group
+              name: "teleport:{{ request.object.metadata.name }}:admin"
+              apiGroup: rbac.authorization.k8s.io
+
+    # SA usada pelo Flux para instalar as apps (item 10, multi-tenancy lockdown).
+    # Só tem admin em namespaces de aplicação, nunca nos de sistema.
+    - name: generate-apps-deployer-rolebinding
+      match:
+        any:
+          - resources:
+              kinds:
+                - Namespace
+      exclude:
+        any:
+          - resources:
+              namespaces:
+                - kube-system
+                - kube-public
+                - kube-node-lease
+                - default
+                - flux-system
+                - kyverno
+                - rook-ceph
+                - cert-manager
+                - traefik
+                - openbao
+                - velero
+                - teleport
+      generate:
+        generateExisting: true
+        apiVersion: rbac.authorization.k8s.io/v1
+        kind: RoleBinding
+        name: flux-apps-deployer
+        namespace: "{{ request.object.metadata.name }}"
+        synchronize: true
+        data:
+          roleRef:
+            apiGroup: rbac.authorization.k8s.io
+            kind: ClusterRole
+            name: admin
+          subjects:
+            - kind: ServiceAccount
+              name: apps-deployer
+              namespace: flux-system

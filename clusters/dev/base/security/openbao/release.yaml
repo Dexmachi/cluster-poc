@@ -4,12 +4,13 @@ metadata:
   name: openbao
   namespace: flux-system
 spec:
+  serviceAccountName: helm-controller
   interval: 15m
   targetNamespace: openbao
   chart:
     spec:
       chart: openbao
-      version: ">= 0.1.0"
+      version: "0.30.8"
       sourceRef:
         kind: HelmRepository
         name: openbao
@@ -17,6 +18,15 @@ spec:
   install:
     createNamespace: true
   values:
+    global:
+      # TLS ligado: probes e BAO_ADDR do chart passam a usar https.
+      tlsDisable: false
+    # Agent injector não é usado (segredos vêm do SOPS) e é mais um webhook exposto.
+    injector:
+      enabled: false
+    # O próprio listener serve a UI; não é preciso um Service extra para ela.
+    ui:
+      enabled: false
     server:
       dev:
         enabled: false
@@ -24,23 +34,102 @@ spec:
         enabled: true
         size: 5Gi
         storageClass: "ceph-block"
+      extraEnvironmentVars:
+        BAO_CACERT: /openbao/tls/ca.crt
+      volumes:
+        - name: tls
+          secret:
+            secretName: openbao-server-tls
+        # Volumes do Vector (envio do audit para a VM de audit; ver audit-forwarder.yaml)
+        - name: audit-forwarder-config
+          configMap:
+            name: openbao-audit-forwarder
+        - name: audit-forwarder-remote-ca
+          configMap:
+            name: openbao-audit-remote-ca
+        - name: audit-forwarder-client-tls
+          secret:
+            secretName: openbao-audit-forwarder-tls
+        - name: audit-forwarder-buffer
+          emptyDir:
+            sizeLimit: 2Gi
+      volumeMounts:
+        - name: tls
+          mountPath: /openbao/tls
+          readOnly: true
+      # Sidecar que recebe o audit em 127.0.0.1:9090 e envia para a VM de audit com mTLS.
+      extraContainers:
+        - name: audit-forwarder
+          image: timberio/vector:0.63.0-distroless-libc
+          args: ["--config", "/etc/vector/config/vector.yaml", "--watch-config"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          volumeMounts:
+            - name: audit-forwarder-config
+              mountPath: /etc/vector/config
+              readOnly: true
+            - name: audit-forwarder-remote-ca
+              mountPath: /etc/vector/remote-ca
+              readOnly: true
+            - name: audit-forwarder-client-tls
+              mountPath: /etc/vector/client-tls
+              readOnly: true
+            - name: audit-forwarder-buffer
+              mountPath: /var/lib/vector
+      statefulSet:
+        securityContext:
+          # O padrão do chart não remove capabilities, e o PSA "restricted" exige isso.
+          container:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
       standalone:
         enabled: true
         config: |
           ui = true
           listener "tcp" {
-            tls_disable = 1
-            address = "[::]:8200"
+            address         = "[::]:8200"
             cluster_address = "[::]:8201"
+            tls_cert_file   = "/openbao/tls/tls.crt"
+            tls_key_file    = "/openbao/tls/tls.key"
+            tls_min_version = "tls12"
           }
           storage "file" {
             path = "/openbao/data"
           }
+          # Audit declarado aqui, não via "bao audit enable": desde a v2.3.2 o OpenBao só
+          # aceita criar audit device pela API com unsafe_allow_api_audit_creation = true.
+          # Com dois devices, a VM de audit fora do ar não deixa o OpenBao sem audit.
+          audit "file" "stdout" {
+            description = "Cópia local (kubectl logs)"
+            options {
+              file_path = "stdout"
+            }
+          }
+          audit "socket" "audit-vm" {
+            description = "VM de audit, via Vector no mesmo pod (audit-forwarder.yaml)"
+            options {
+              address       = "127.0.0.1:9090"
+              socket_type   = "tcp"
+              write_timeout = "2s"
+              # O Vector pode subir depois do OpenBao; sem isso o device falha ao habilitar.
+              skip_test     = "true"
+            }
+          }
+      # Antes: NodePort 30200 (HTTP aberto em todos os nós). Agora só ClusterIP;
+      # o acesso externo passa pelo Traefik em TLS passthrough com allowlist (ir.yaml).
       service:
         enabled: true
-        type: NodePort
-        nodePort: 30200
-      ui:
-        enabled: true
+        type: ClusterIP
       ingress:
         enabled: false

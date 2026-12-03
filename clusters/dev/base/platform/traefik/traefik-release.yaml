@@ -6,12 +6,13 @@ metadata:
   name: traefik
   namespace: flux-system
 spec:
+  serviceAccountName: helm-controller
   interval: 15m
   targetNamespace: traefik
   chart:
     spec:
       chart: traefik
-      version: ">= 31.0.0"
+      version: "43.0.0"
       sourceRef:
         kind: HelmRepository
         name: traefik
@@ -24,6 +25,9 @@ spec:
     providers:
       kubernetesCRD:
         enabled: true
+        # Mantido explicitamente desligado: com true, uma IngressRoute de um namespace
+        # poderia rotear para Services/Middlewares de outros namespaces.
+        allowCrossNamespace: false
       kubernetesIngress:
         enabled: true
         publishedService:
@@ -35,14 +39,34 @@ spec:
           default: true
         exposedPort: 80
         nodePort: 31972
+        # Item 8: todo HTTP é redirecionado para HTTPS no entrypoint.
+        # (O desafio HTTP-01 do Let's Encrypt segue o redirect normalmente.)
+        http:
+          redirections:
+            entryPoint:
+              to: websecure
+              scheme: https
+              permanent: true
       websecure:
         port: 8443
         expose:
           default: true
         exposedPort: 443
+        # Porta fixa: o roteador de borda encaminha 443 -> <nó>:31973 (e 80 -> 31972).
+        nodePort: 31973
+    # Um Traefik por nó + externalTrafficPolicy: Local preserva o IP real do cliente
+    # (sem SNAT). Isso é necessário para que os ipAllowList funcionem e para que os
+    # logs mostrem a origem real. No incidente, o SNAT escondeu o IP do atacante.
+    deployment:
+      kind: DaemonSet
     service:
       enabled: true
-      type: NodePort
+      spec:
+        type: NodePort
+        externalTrafficPolicy: Local
+    accessLog:
+      enabled: true
+      format: json
     ingressClass:
       enabled: true
       isDefaultClass: true

@@ -1,3 +1,9 @@
+# Item 11 da revisão de segurança.
+# Antes: 1 mon, 1 mgr, dashboard sem TLS e useAllDevices: true (o Ceph consumia
+# qualquer disco vazio de qualquer nó).
+#
+# Requer no mínimo 3 nós com disco dedicado. Para um lab single-node, use
+# mon.count: 1, allowMultiplePerNode: true e replicated.size: 1 em pools.yaml.
 apiVersion: ceph.rook.io/v1
 kind: CephCluster
 metadata:
@@ -8,16 +14,21 @@ spec:
     image: quay.io/ceph/ceph:v19.2.0
   dataDirHostPath: /var/lib/rook
   mon:
-    count: 1
+    count: 3
     allowMultiplePerNode: false
   mgr:
-    count: 1
+    count: 2
+    allowMultiplePerNode: false
     modules:
       - name: pg_autoscaler
         enabled: true
   dashboard:
     enabled: true
-    ssl: false
+    ssl: true
   storage:
     useAllNodes: true
-    useAllDevices: true
+    useAllDevices: false
+    # Só discos dedicados ao Ceph. O padrão abaixo exclui o primeiro disco de cada
+    # barramento (sda, vda, nvme0n1), que normalmente é o do sistema operacional.
+    # CONFIRA no hardware real antes do bootstrap: um disco que case aqui é apagado.
+    deviceFilter: "^(sd[b-z]|vd[b-z]|nvme[1-9]n1)$"

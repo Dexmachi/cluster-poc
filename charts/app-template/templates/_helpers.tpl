@@ -45,9 +45,25 @@ app.kubernetes.io/name: {{ include "app-template.name" . }}
 app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 
+
 {{/*
-Bucket name helper
+Mecanismos de autenticação configurados em ingress.auth (lista de strings).
 */}}
-{{- define "app-template.bucketName" -}}
-{{- default (include "app-template.fullname" .) .Values.s3.bucketName }}
+{{- define "app-template.authMechanisms" -}}
+{{- $m := list -}}
+{{- with .Values.ingress.auth -}}
+{{- if and .forwardAuth .forwardAuth.address }}{{- $m = append $m "forward-auth" -}}{{- end -}}
+{{- if .basicAuthSecret }}{{- $m = append $m "basic-auth" -}}{{- end -}}
+{{- if .ipAllowList }}{{- $m = append $m "ip-allowlist" -}}{{- end -}}
+{{- range .middlewares }}{{- $m = append $m (printf "middleware:%s" .) -}}{{- end -}}
+{{- end -}}
+{{- join ", " $m -}}
+{{- end }}
+
+{{/*
+Nome do volume emptyDir de um diretório gravável (root FS somente leitura).
+Ex.: "/var/cache/nginx" -> "tmp-var-cache-nginx"
+*/}}
+{{- define "app-template.tmpVolumeName" -}}
+{{- printf "tmp-%s" (. | trimPrefix "/" | replace "/" "-" | replace "." "-" | lower) | trunc 63 | trimSuffix "-" -}}
 {{- end }}

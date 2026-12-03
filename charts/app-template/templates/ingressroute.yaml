@@ -1,10 +1,25 @@
 {{- if .Values.ingress.enabled -}}
+{{- $fullname := include "app-template.fullname" . -}}
+{{- $auth := include "app-template.authMechanisms" . -}}
+{{- if and (not $auth) (not .Values.ingress.public) -}}
+{{- fail (printf "ingress de %q sem decisão de autenticação: configure ingress.auth (forwardAuth, basicAuthSecret, ipAllowList ou middlewares) ou justifique em ingress.public" $fullname) -}}
+{{- end -}}
+{{- if has "web" .Values.ingress.entryPoints -}}
+{{- fail "ingress.entryPoints não pode conter \"web\" (HTTP): o Traefik redireciona todo HTTP para HTTPS. Use apenas websecure." -}}
+{{- end -}}
 apiVersion: traefik.io/v1alpha1
 kind: IngressRoute
 metadata:
-  name: {{ include "app-template.fullname" . }}
+  name: {{ $fullname }}
   labels:
     {{- include "app-template.labels" . | nindent 4 }}
+  annotations:
+    {{- if $auth }}
+    security.lappis.rocks/auth: {{ $auth | quote }}
+    {{- end }}
+    {{- if .Values.ingress.public }}
+    security.lappis.rocks/public: {{ .Values.ingress.public | quote }}
+    {{- end }}
 spec:
   entryPoints:
     {{- toYaml .Values.ingress.entryPoints | nindent 4 }}
@@ -12,11 +27,20 @@ spec:
     - match: Host(`{{ .Values.ingress.host }}`)
       kind: Rule
       services:
-        - name: {{ include "app-template.fullname" . }}
+        - name: {{ $fullname }}
           port: {{ .Values.service.port }}
-      {{- if .Values.ingress.middlewares }}
+      {{- $mws := list }}
+      {{- with .Values.ingress.auth }}
+        {{- if .ipAllowList }}{{- $mws = append $mws (printf "%s-ip-allowlist" $fullname) }}{{- end }}
+        {{- if and .forwardAuth .forwardAuth.address }}{{- $mws = append $mws (printf "%s-forward-auth" $fullname) }}{{- end }}
+        {{- if .basicAuthSecret }}{{- $mws = append $mws (printf "%s-basic-auth" $fullname) }}{{- end }}
+        {{- range .middlewares }}{{- $mws = append $mws . }}{{- end }}
+      {{- end }}
+      {{- if .Values.ingress.securityHeaders }}{{- $mws = append $mws (printf "%s-security-headers" $fullname) }}{{- end }}
+      {{- range .Values.ingress.middlewares }}{{- $mws = append $mws . }}{{- end }}
+      {{- if $mws }}
       middlewares:
-        {{- range .Values.ingress.middlewares }}
+        {{- range $mws }}
         - name: {{ . }}
         {{- end }}
       {{- end }}
@@ -24,7 +48,7 @@ spec:
   tls:
     {{- if .Values.ingress.tls.clusterIssuer }}
     # Uses Traefik secretName convention or cert-manager integration
-    secretName: {{ include "app-template.fullname" . }}-tls
+    secretName: {{ $fullname }}-tls
     {{- end }}
   {{- end }}
 {{- end }}

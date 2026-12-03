@@ -1,0 +1,63 @@
+{{- if .Values.ingress.enabled }}
+{{- $fullname := include "app-template.fullname" . }}
+{{- with .Values.ingress.auth }}
+{{- if .ipAllowList }}
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: {{ $fullname }}-ip-allowlist
+  labels:
+    {{- include "app-template.labels" $ | nindent 4 }}
+spec:
+  ipAllowList:
+    sourceRange:
+      {{- toYaml .ipAllowList | nindent 6 }}
+{{- end }}
+{{- if and .forwardAuth .forwardAuth.address }}
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: {{ $fullname }}-forward-auth
+  labels:
+    {{- include "app-template.labels" $ | nindent 4 }}
+spec:
+  forwardAuth:
+    address: {{ .forwardAuth.address | quote }}
+    trustForwardHeader: {{ .forwardAuth.trustForwardHeader | default false }}
+    {{- with .forwardAuth.authResponseHeaders }}
+    authResponseHeaders:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
+{{- end }}
+{{- if .basicAuthSecret }}
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: {{ $fullname }}-basic-auth
+  labels:
+    {{- include "app-template.labels" $ | nindent 4 }}
+spec:
+  basicAuth:
+    secret: {{ .basicAuthSecret }}
+{{- end }}
+{{- end }}
+{{- if .Values.ingress.securityHeaders }}
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: {{ $fullname }}-security-headers
+  labels:
+    {{- include "app-template.labels" . | nindent 4 }}
+spec:
+  headers:
+    stsSeconds: 31536000
+    stsIncludeSubdomains: true
+    contentTypeNosniff: true
+    frameDeny: true
+    referrerPolicy: strict-origin-when-cross-origin
+{{- end }}
+{{- end }}

@@ -1,0 +1,45 @@
+# Permissões mínimas para as regras "generate" de policy-onboarding.yaml.
+# Antes, os controllers do Kyverno tinham cluster-admin (o admission controller é um
+# webhook acessível pela rede; comprometê-lo era comprometer o cluster).
+#
+# Os ClusterRoles abaixo são agregados aos ClusterRoles do próprio chart via labels
+# rbac.kyverno.io/aggregate-to-*.
+#
+# "bind" e "escalate" são necessários para o Kyverno criar Roles/RoleBindings com
+# permissões que ele mesmo não possui (ClusterRole "admin" e roles <ns>-view/<ns>-dev).
+# Isso ainda é um privilégio alto, mas não inclui exec, leitura de Secrets nem
+# criação de workloads.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kyverno:background-controller:onboarding
+  labels:
+    app.kubernetes.io/component: background-controller
+    app.kubernetes.io/part-of: kyverno
+    rbac.kyverno.io/aggregate-to-background-controller: "true"
+rules:
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["roles", "rolebindings"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["roles", "clusterroles"]
+    verbs: ["bind", "escalate"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kyverno:admission-controller:onboarding
+  labels:
+    app.kubernetes.io/component: admission-controller
+    app.kubernetes.io/part-of: kyverno
+    rbac.kyverno.io/aggregate-to-admission-controller: "true"
+rules:
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["roles", "rolebindings"]
+    verbs: ["get", "list", "watch"]

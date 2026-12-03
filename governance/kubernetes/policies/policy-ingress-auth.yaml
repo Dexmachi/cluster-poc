@@ -1,0 +1,60 @@
+# Publicação de aplicações (item 8).
+#
+# No incidente, a porta de entrada foram apps publicadas sem autenticação.
+# Toda rota de aplicação precisa declarar explicitamente como é protegida:
+#   - security.lappis.rocks/auth: "<mecanismo>"   (ex.: "forward-auth oauth2-proxy", "basic-auth")
+#   - security.lappis.rocks/public: "<justificativa>"  (exceção consciente e revisada no Git)
+#
+# O app-template preenche essas annotations a partir de ingress.auth / ingress.public.
+# A política não verifica se o mecanismo é eficaz; ela força que a decisão fique explícita
+# e revisável no merge request.
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: require-ingress-auth-decision
+  annotations:
+    policies.kyverno.io/title: Require Ingress Auth Decision
+    policies.kyverno.io/category: Security
+    policies.kyverno.io/severity: high
+spec:
+  background: true
+  rules:
+    - name: ingressroute-auth-or-public
+      match:
+        any:
+          - resources:
+              kinds:
+                - traefik.io/v1alpha1/IngressRoute
+                - traefik.io/v1alpha1/IngressRouteTCP
+                - networking.k8s.io/v1/Ingress
+      exclude:
+        any:
+          - resources:
+              namespaces:
+                - kube-system
+                - flux-system
+                - kyverno
+                - rook-ceph
+                - cert-manager
+                - openbao
+                - velero
+                - teleport
+          # Ingresses temporários do desafio HTTP-01 do cert-manager
+          - resources:
+              selector:
+                matchLabels:
+                  acme.cert-manager.io/http01-solver: "true"
+      validate:
+        failureAction: Enforce
+        message: >-
+          Rotas publicadas precisam da annotation security.lappis.rocks/auth (mecanismo de
+          autenticação) ou security.lappis.rocks/public (justificativa para ficar pública).
+        deny:
+          conditions:
+            all:
+              - key: "{{ request.object.metadata.annotations.\"security.lappis.rocks/auth\" || '' }}"
+                operator: Equals
+                value: ""
+              - key: "{{ request.object.metadata.annotations.\"security.lappis.rocks/public\" || '' }}"
+                operator: Equals
+                value: ""

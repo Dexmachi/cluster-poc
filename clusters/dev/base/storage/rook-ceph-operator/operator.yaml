@@ -13,6 +13,7 @@ metadata:
   name: rook-ceph-operator
   namespace: flux-system
 spec:
+  serviceAccountName: helm-controller
   interval: 1h
   targetNamespace: rook-ceph
   install:
@@ -20,7 +21,7 @@ spec:
   chart:
     spec:
       chart: rook-ceph
-      version: "1.15.8"
+      version: "v1.21.3"
       sourceRef:
         kind: HelmRepository
         name: rook-ceph

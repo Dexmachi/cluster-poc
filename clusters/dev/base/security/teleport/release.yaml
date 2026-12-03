@@ -1,0 +1,58 @@
+# Agente do Teleport (camada TP: acesso de pessoas ao cluster).
+#
+# O agente abre uma conexão de SAÍDA até o Proxy do Teleport (fora do cluster). As pessoas
+# acessam a API do Kubernetes pelo Teleport (tsh kube login), com MFA e sessões auditadas,
+# e recebem os grupos teleport:<ns>:<view|dev|admin> e teleport:platform:<view|admin>
+# definidos em governance/teleport/roles.yaml.
+#
+# Join sem segredo: método "kubernetes" (JWKS). O agente prova sua identidade com o token da
+# própria ServiceAccount; o Secret que o chart cria guarda só o NOME do token de join, que não
+# é sensível. O token correspondente é criado no Teleport com governance/teleport/join-token.yaml.
+#
+# ATIVAR:
+#   1. preencha proxyAddr e teleportClusterName abaixo;
+#   2. crie o token de join no Teleport (instruções em governance/teleport/join-token.yaml);
+#   3. remova "suspend: true".
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: HelmRepository
+metadata:
+  name: teleport
+  namespace: flux-system
+spec:
+  interval: 1h
+  url: https://charts.releases.teleport.dev
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: teleport-kube-agent
+  namespace: flux-system
+spec:
+  suspend: true
+  serviceAccountName: helm-controller
+  interval: 1h
+  targetNamespace: teleport
+  install:
+    createNamespace: false
+  chart:
+    spec:
+      chart: teleport-kube-agent
+      # Mesma versão major do Teleport em uso (o cluster antigo usava 18.x).
+      version: "18.11.14"
+      sourceRef:
+        kind: HelmRepository
+        name: teleport
+        namespace: flux-system
+  values:
+    roles: kube
+    proxyAddr: "<PREENCHER: proxy do Teleport, ex. teleport.lappis.rocks:443>"
+    teleportClusterName: "<PREENCHER: nome do cluster Teleport>"
+    kubeClusterName: lappis-dev
+    joinParams:
+      method: kubernetes
+      tokenName: lappis-dev-kube-agent
+    labels:
+      env: dev
+    # Atualizações do agente passam pelo Git (versão fixa acima), não pelo updater automático.
+    updater:
+      enabled: false

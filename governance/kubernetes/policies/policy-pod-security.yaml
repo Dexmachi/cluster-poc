@@ -1,0 +1,175 @@
+# Pod Security (item 1 da revisão de segurança).
+#
+# Bloqueia a cadeia de escalada do incidente de dez/2026:
+#   pods:create -> pod com hostPath:/ ou hostNetwork, fixado em nó de control-plane -> root no nó.
+#
+# - Namespaces de aplicação recebem PSA "restricted" na criação, e o nível não pode ser
+#   rebaixado para menos que "baseline". Ambos os perfis bloqueiam hostPath, hostNetwork,
+#   hostPID, hostIPC e privileged.
+# - Os níveis dos namespaces de plataforma ficam fixados explicitamente nos manifests
+#   Namespace de cada componente.
+# - Pods de aplicação não podem se fixar em um nó (nodeName) nem tolerar os taints de control-plane.
+#
+# Importante: no RKE2, os servidores (control-plane) aceitam workloads por padrão.
+# Para isolá-los, aplique o taint "CriticalAddonsOnly=true:NoExecute" nos servidores
+# (config.yaml do RKE2: node-taint).
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: pod-security-hardening
+  annotations:
+    policies.kyverno.io/title: Pod Security Hardening
+    policies.kyverno.io/category: Pod Security
+    policies.kyverno.io/severity: high
+spec:
+  background: false
+  rules:
+    - name: default-psa-restricted
+      match:
+        any:
+          - resources:
+              kinds:
+                - Namespace
+      exclude:
+        any:
+          - resources:
+              namespaces:
+                - kube-system
+                - kube-public
+                - kube-node-lease
+                - default
+                - flux-system
+                - kyverno
+                - rook-ceph
+                - cert-manager
+                - traefik
+                - openbao
+                - velero
+                - teleport
+      mutate:
+        patchStrategicMerge:
+          metadata:
+            labels:
+              +(pod-security.kubernetes.io/enforce): restricted
+              +(pod-security.kubernetes.io/enforce-version): latest
+              +(pod-security.kubernetes.io/warn): restricted
+              +(pod-security.kubernetes.io/warn-version): latest
+
+    - name: deny-psa-downgrade
+      match:
+        any:
+          - resources:
+              kinds:
+                - Namespace
+              operations:
+                - CREATE
+                - UPDATE
+      exclude:
+        any:
+          - resources:
+              namespaces:
+                - kube-system
+                - kube-public
+                - kube-node-lease
+                - default
+                - flux-system
+                - kyverno
+                - rook-ceph
+                - cert-manager
+                - traefik
+                - openbao
+                - velero
+                - teleport
+      validate:
+        failureAction: Enforce
+        message: >-
+          Namespaces de aplicação precisam de pod-security.kubernetes.io/enforce igual a
+          "restricted" (padrão) ou "baseline". "privileged" é reservado a namespaces de plataforma.
+        deny:
+          conditions:
+            any:
+              - key: "{{ request.object.metadata.labels.\"pod-security.kubernetes.io/enforce\" || '' }}"
+                operator: AnyNotIn
+                value:
+                  - restricted
+                  - baseline
+
+    - name: deny-node-pinning
+      match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+              operations:
+                - CREATE
+      exclude:
+        any:
+          - resources:
+              namespaces:
+                - kube-system
+                - kube-public
+                - kube-node-lease
+                - default
+                - flux-system
+                - kyverno
+                - rook-ceph
+                - cert-manager
+                - traefik
+                - openbao
+                - velero
+                - teleport
+      validate:
+        failureAction: Enforce
+        message: >-
+          Pods de aplicação não podem definir spec.nodeName. Use nodeSelector/affinity
+          e deixe o scheduler escolher o nó.
+        deny:
+          conditions:
+            any:
+              - key: "{{ request.object.spec.nodeName || '' }}"
+                operator: NotEquals
+                value: ""
+
+    - name: deny-control-plane-tolerations
+      match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+              operations:
+                - CREATE
+                - UPDATE
+      exclude:
+        any:
+          - resources:
+              namespaces:
+                - kube-system
+                - kube-public
+                - kube-node-lease
+                - default
+                - flux-system
+                - kyverno
+                - rook-ceph
+                - cert-manager
+                - traefik
+                - openbao
+                - velero
+                - teleport
+      validate:
+        failureAction: Enforce
+        message: >-
+          Pods de aplicação não podem tolerar taints de control-plane nem usar
+          toleration curinga (operator Exists sem key).
+        deny:
+          conditions:
+            any:
+              - key: "{{ request.object.spec.tolerations[].key || `[]` }}"
+                operator: AnyIn
+                value:
+                  - node-role.kubernetes.io/control-plane
+                  - node-role.kubernetes.io/master
+                  - node-role.kubernetes.io/etcd
+                  - CriticalAddonsOnly
+              - key: "{{ length(request.object.spec.tolerations[?operator=='Exists' && !key] || `[]`) }}"
+                operator: GreaterThan
+                value: 0

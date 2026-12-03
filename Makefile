@@ -171,19 +171,28 @@ bao-unseal: ## Destrava réplica(s) do OpenBao. Uso: make bao-unseal [POD=openba
 	fi
 
 .PHONY: rotate-token
-rotate-token: ## Dispara a execução de todos os CronJobs de rotação de token do OpenBao
-	@echo -e "$(CYAN)Descobrindo CronJobs de rotação no namespace openbao...$(RESET)"
-	@CRONJOBS=$$(kubectl get cronjob -n openbao -o jsonpath='{.items[*].metadata.name}' 2>/dev/null); \
-	if [ -z "$$CRONJOBS" ]; then \
-		echo -e "$(YELLOW)Nenhum CronJob encontrado em 'openbao'. Tentando 'openbao-sops-token-rotator'...$(RESET)"; \
-		kubectl create job --from=cronjob/openbao-sops-token-rotator manual-token-rotate-$$(date +%s) -n openbao 2>/dev/null || true; \
-	else \
-		for cj in $$CRONJOBS; do \
-			echo -e "  $(CYAN)↻ Disparando job para: $$cj$(RESET)"; \
-			kubectl create job --from=cronjob/$$cj manual-$$cj-$$(date +%s) -n openbao; \
-		done; \
-	fi; \
-	echo -e "$(GREEN)✔ Job(s) de rotação disparados! Acompanhe com: kubectl get jobs -n openbao$(RESET)"
+rotate-token: ## Força a renovação do token do OpenBao usado pelo Flux para decifrar SOPS
+	@echo -e "$(CYAN)Disparando o CronJob openbao-sops-token-rotator (namespace flux-system)...$(RESET)"
+	@kubectl create job --from=cronjob/openbao-sops-token-rotator manual-token-rotate-$$(date +%s) -n flux-system
+	@echo -e "$(GREEN)✔ Job disparado! Acompanhe com: kubectl get jobs -n flux-system$(RESET)"
+
+.PHONY: openbao-bootstrap
+openbao-bootstrap: ## Aplica a configuração do OpenBao (governance/openbao). Requer VAULT_ADDR, VAULT_CACERT e VAULT_TOKEN pessoal
+	@./governance/openbao/bootstrap.sh
+
+.PHONY: openbao-operator
+openbao-operator: ## Cria o login pessoal de um operador. Uso: make openbao-operator OPERATOR=fulano PROFILE=dev|platform|admin
+	@./governance/openbao/add-operator.sh "$(OPERATOR)" "$(PROFILE)"
+
+##@ Governança
+.PHONY: policy-report
+policy-report: ## Abre o painel de governança (Policy Reporter UI) em http://localhost:8082
+	@echo -e "$(CYAN)Painel em http://localhost:8082 (Ctrl+C para sair)$(RESET)"
+	@kubectl -n kyverno port-forward svc/policy-reporter-ui 8082:8080
+
+.PHONY: policy-violations
+policy-violations: ## Lista as violações de políticas do Kyverno em todo o cluster
+	@kubectl get policyreports -A -o custom-columns='NAMESPACE:.metadata.namespace,PASS:.summary.pass,FAIL:.summary.fail,WARN:.summary.warn,ERROR:.summary.error'
 
 ##@ Storage & Rook-Ceph
 .PHONY: ceph-status
@@ -192,12 +201,7 @@ ceph-status: ## Exibe a saúde de todos os CephClusters, BlockPools e ObjectStor
 	@kubectl get cephcluster -n rook-ceph 2>/dev/null || kubectl get cephcluster -A
 	@echo -e "\n$(YELLOW)─── Ceph BlockPools ───$(RESET)"
 	@kubectl get cephblockpools -n rook-ceph 2>/dev/null || kubectl get cephblockpools -A
-	@echo -e "\n$(YELLOW)─── Ceph ObjectStores (S3) ───$(RESET)"
-	@kubectl get cephobjectstores -n rook-ceph 2>/dev/null || kubectl get cephobjectstores -A
 
-.PHONY: ceph-buckets
-ceph-buckets: ## Lista todos os ObjectBucketClaims (OBC) e buckets S3 ativos em todos os namespaces
-	@kubectl get obc -A
 
 ##@ Backup & DR (Velero)
 .PHONY: backup-list
@@ -251,7 +255,7 @@ template: ## Cria e inicializa um novo app a partir do app-template. Uso: make t
 		mkdir -p "$$TARGET_DIR"; \
 	fi; \
 	echo -e "$(CYAN)Gerando release.yaml para '$$APP_NAME'...$(RESET)"; \
-	printf "apiVersion: helm.toolkit.fluxcd.io/v2\nkind: HelmRelease\nmetadata:\n  name: %s\n  namespace: flux-system\nspec:\n  releaseName: %s\n  interval: 15m\n  targetNamespace: %s\n  install:\n    createNamespace: true\n  chart:\n    spec:\n      chart: ./charts/app-template\n      sourceRef:\n        kind: GitRepository\n        name: flux-system\n        namespace: flux-system\n  values:\n" "$$APP_NAME" "$$APP_NAME" "$$APP_NAME" > "$$TARGET_DIR/release.yaml"; \
+	printf "apiVersion: helm.toolkit.fluxcd.io/v2\nkind: HelmRelease\nmetadata:\n  name: %s\n  namespace: flux-system\nspec:\n  releaseName: %s\n  interval: 15m\n  targetNamespace: %s\n  storageNamespace: %s\n  install:\n    createNamespace: true\n    remediation:\n      retries: 3\n  upgrade:\n    remediation:\n      retries: 3\n  chart:\n    spec:\n      chart: ./charts/app-template\n      sourceRef:\n        kind: GitRepository\n        name: flux-system\n        namespace: flux-system\n  values:\n" "$$APP_NAME" "$$APP_NAME" "$$APP_NAME" "$$APP_NAME" > "$$TARGET_DIR/release.yaml"; \
 	sed 's/^/    /' charts/app-template/values.yaml >> "$$TARGET_DIR/release.yaml"; \
 	echo -e "$(CYAN)Gerando kustomization.yaml em '$$TARGET_DIR'...$(RESET)"; \
 	printf "apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources:\n  - release.yaml\n" > "$$TARGET_DIR/kustomization.yaml"; \

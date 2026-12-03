@@ -1,15 +1,64 @@
+# Acesso externo ao OpenBao (sops nas máquinas dos operadores e hc_vault do kustomize-controller).
+#
+# Antes: IngressRoute HTTP nos entrypoints web/websecure, sem TLS até o OpenBao e sem
+# restrição de origem. Além disso, apontava para o Service "openbao", que não existe
+# (o chart cria "openbao-openbao").
+#
+# Agora: TLS passthrough (o TLS termina no próprio OpenBao, com a CA interna) e
+# allowlist de redes internas. O IP real do cliente chega ao Traefik porque o
+# Service usa externalTrafficPolicy: Local.
 apiVersion: traefik.io/v1alpha1
-kind: IngressRoute
+kind: MiddlewareTCP
+metadata:
+  name: openbao-internal-only
+  namespace: openbao
+spec:
+  ipAllowList:
+    # Ajuste para as faixas reais da VPN/rede de administração.
+    sourceRange:
+      - 10.0.0.0/8
+      - 172.16.0.0/12
+      - 192.168.0.0/16
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRouteTCP
 metadata:
   name: openbao
   namespace: openbao
+  annotations:
+    security.lappis.rocks/auth: "openbao token auth + tls passthrough + ip-allowlist (redes internas)"
 spec:
   entryPoints:
-    - web
     - websecure
   routes:
-    - match: Host(`openbao.lappis.rocks`)
-      kind: Rule
+    - match: HostSNI(`openbao.lappis.rocks`)
+      middlewares:
+        - name: openbao-internal-only
       services:
-        - name: openbao
+        - name: openbao-openbao
+          port: 8200
+  tls:
+    passthrough: true
+---
+# O namespace openbao não recebe a NetworkPolicy do onboarding (é de sistema).
+# Só o Traefik (acesso externo) e o flux-system (token rotator) podem falar com o OpenBao.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: openbao-ingress
+  namespace: openbao
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: traefik
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: flux-system
+      ports:
+        - protocol: TCP
           port: 8200

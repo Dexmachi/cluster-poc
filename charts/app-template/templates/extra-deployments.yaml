@@ -1,5 +1,15 @@
+{{- /*
+Correção: "default true .enabled" trata false como vazio e devolve true, então
+enabled/inheritEnv/inheritEnvFrom: false eram ignorados. Agora o padrão true
+só vale quando a chave não foi definida (hasKey).
+*/ -}}
 {{- range .Values.extraDeployments }}
-{{- if (default true .enabled) }}
+{{- $enabled := ternary .enabled true (hasKey . "enabled") }}
+{{- if $enabled }}
+{{- $inheritEnv := ternary .inheritEnv true (hasKey . "inheritEnv") }}
+{{- $inheritEnvFrom := ternary .inheritEnvFrom true (hasKey . "inheritEnvFrom") }}
+{{- $tmpDirs := ternary .tmpDirs $.Values.tmpDirs (hasKey . "tmpDirs") }}
+{{- $hasPersistence := and .persistence .persistence.enabled }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -37,6 +47,7 @@ spec:
       {{- else if $.Values.serviceAccount.name }}
       serviceAccountName: {{ $.Values.serviceAccount.name }}
       {{- end }}
+      automountServiceAccountToken: {{ ternary .automountServiceAccountToken $.Values.automountServiceAccountToken (hasKey . "automountServiceAccountToken") }}
       {{- with (default $.Values.podSecurityContext .podSecurityContext) }}
       securityContext:
         {{- toYaml . | nindent 8 }}
@@ -75,7 +86,7 @@ spec:
             {{- toYaml . | nindent 12 }}
           {{- end }}
           {{- $envList := list }}
-          {{- if (default true .inheritEnv) }}
+          {{- if $inheritEnv }}
             {{- $envList = concat $envList (default list $.Values.env) }}
           {{- end }}
           {{- if .env }}
@@ -85,38 +96,39 @@ spec:
           env:
             {{- toYaml $envList | nindent 12 }}
           {{- end }}
-          {{- $hasS3 := and $.Values.s3.enabled (default true .inheritS3) }}
           {{- $envFromList := list }}
-          {{- if (default true .inheritEnvFrom) }}
+          {{- if $inheritEnvFrom }}
             {{- $envFromList = concat $envFromList (default list $.Values.envFrom) }}
           {{- end }}
           {{- if .envFrom }}
             {{- $envFromList = concat $envFromList .envFrom }}
           {{- end }}
-          {{- if or $hasS3 $envFromList }}
+          {{- if $envFromList }}
           envFrom:
-            {{- if $hasS3 }}
-            - configMapRef:
-                name: {{ include "app-template.bucketName" $ }}
-                optional: true
-            - secretRef:
-                name: {{ include "app-template.bucketName" $ }}
-                optional: true
-            {{- end }}
-            {{- if $envFromList }}
-              {{- toYaml $envFromList | nindent 12 }}
-            {{- end }}
+            {{- toYaml $envFromList | nindent 12 }}
           {{- end }}
-          {{- if and .persistence .persistence.enabled }}
+          {{- if or $hasPersistence $tmpDirs }}
           volumeMounts:
+            {{- if $hasPersistence }}
             - name: data
               mountPath: {{ .persistence.mountPath | default "/data" }}
+            {{- end }}
+            {{- range $tmpDirs }}
+            - name: {{ include "app-template.tmpVolumeName" . }}
+              mountPath: {{ . }}
+            {{- end }}
           {{- end }}
-      {{- if and .persistence .persistence.enabled }}
+      {{- if or $hasPersistence $tmpDirs }}
       volumes:
+        {{- if $hasPersistence }}
         - name: data
           persistentVolumeClaim:
             claimName: {{ .persistence.existingClaim | default (include "app-template.fullname" $) }}
+        {{- end }}
+        {{- range $tmpDirs }}
+        - name: {{ include "app-template.tmpVolumeName" . }}
+          emptyDir: {}
+        {{- end }}
       {{- end }}
       {{- with (default $.Values.nodeSelector .nodeSelector) }}
       nodeSelector:

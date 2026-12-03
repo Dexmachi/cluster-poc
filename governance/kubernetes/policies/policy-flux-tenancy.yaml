@@ -1,0 +1,63 @@
+# Multi-tenancy das aplicações no Flux (item 10).
+#
+# A fase 05-apps roda impersonando a SA flux-system/apps-deployer, e os HelmReleases
+# das apps herdam essa SA por padrão (--default-service-account=apps-deployer).
+# Esta política impede que um manifesto em clusters/dev/apps escape desse limite:
+# - não pode declarar outra SA (ex.: helm-controller, que é cluster-admin);
+# - não pode instalar em namespace de sistema;
+# - o histórico do Helm (Secrets) precisa ficar no namespace da app, não no flux-system.
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: flux-apps-tenancy
+  annotations:
+    policies.kyverno.io/title: Flux Apps Tenancy
+    policies.kyverno.io/category: Multi-Tenancy & Security
+    policies.kyverno.io/severity: high
+spec:
+  background: false
+  rules:
+    - name: helmrelease-constraints
+      match:
+        any:
+          - resources:
+              kinds:
+                - helm.toolkit.fluxcd.io/v2/HelmRelease
+              operations:
+                - CREATE
+                - UPDATE
+            subjects:
+              - kind: ServiceAccount
+                name: apps-deployer
+                namespace: flux-system
+      validate:
+        failureAction: Enforce
+        message: >-
+          HelmReleases de aplicação: não declare spec.serviceAccountName (ou use apps-deployer),
+          defina spec.targetNamespace fora dos namespaces de sistema e use
+          spec.storageNamespace igual ao targetNamespace.
+        deny:
+          conditions:
+            any:
+              - key: "{{ request.object.spec.serviceAccountName || 'apps-deployer' }}"
+                operator: NotEquals
+                value: apps-deployer
+              - key: "{{ request.object.spec.targetNamespace || '' }}"
+                operator: AnyIn
+                value:
+                  - ""
+                  - kube-system
+                  - kube-public
+                  - kube-node-lease
+                  - default
+                  - flux-system
+                  - kyverno
+                  - rook-ceph
+                  - cert-manager
+                  - traefik
+                  - openbao
+                  - velero
+                  - teleport
+              - key: "{{ request.object.spec.storageNamespace || '' }}"
+                operator: NotEquals
+                value: "{{ request.object.spec.targetNamespace || '' }}"

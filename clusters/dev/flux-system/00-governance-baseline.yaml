@@ -1,0 +1,17 @@
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: 00-governance-baseline
+  namespace: flux-system
+spec:
+  interval: 2m
+  retryInterval: 30s
+  path: ./governance/kubernetes/baseline
+  prune: true
+  serviceAccountName: kustomize-controller
+  # Governança base (PSA dos namespaces, RBAC de plataforma, SA apps-deployer).
+  # Sem dependências e sem CRDs: é a primeira coisa aplicada no cluster.
+  wait: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system

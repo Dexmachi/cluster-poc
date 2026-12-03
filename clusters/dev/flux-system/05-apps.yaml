@@ -8,13 +8,19 @@ spec:
   retryInterval: 20s
   path: ./clusters/dev/apps
   prune: true
+  serviceAccountName: apps-deployer
+  # SA restrita (sem cluster-admin): ver governance/kubernetes/baseline/apps-deployer.yaml
+  # Sem 02-storage-cluster: apps sem volume não precisam do Ceph, e um PVC só fica Pending
+  # até o Ceph estar pronto. Assim um problema no storage não bloqueia o deploy das apps.
   dependsOn:
-    - name: 02-storage-cluster
-    - name: 03-platform
-  sourceRef:
-    kind: GitRepository
-    name: flux-system
+    - name: 03-platform-config
+    # PSA, NetworkPolicies e RBAC dos namespaces novos precisam existir antes das apps
+    - name: 01-governance-policies
+  # Esta fase tem Secrets cifrados com SOPS. As outras não recebem acesso à chave.
   decryption:
     provider: sops
     secretRef:
       name: sops-age
+  sourceRef:
+    kind: GitRepository
+    name: flux-system

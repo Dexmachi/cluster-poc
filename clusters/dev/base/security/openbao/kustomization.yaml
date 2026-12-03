@@ -2,6 +2,10 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - repo.yaml
+  - tls.yaml
+  - audit-forwarder.yaml
   - release.yaml
-  - unseal-keys.yaml
+  - ir.yaml
   - token-rotator.yaml
+# unseal-keys.yaml foi removido (item 4): o root token e as chaves de unseal não ficam
+# mais no Git nem num Secret do cluster. Ver docs/revisao-seguranca.md.

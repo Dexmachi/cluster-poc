@@ -6,14 +6,15 @@ metadata:
 spec:
   interval: 2m
   retryInterval: 30s
-  path: ./clusters/dev/base/platform/governance/policies
+  path: ./governance/kubernetes/policies
   prune: true
+  serviceAccountName: kustomize-controller
+  # Políticas do Kyverno e painel (Policy Reporter). As políticas referenciam CRDs
+  # do Traefik (IngressRoute); o Kyverno recusa políticas com kinds que ainda não existem.
+  wait: true
   dependsOn:
     - name: 01-governance
+    - name: 03-platform
   sourceRef:
     kind: GitRepository
     name: flux-system
-  decryption:
-    provider: sops
-    secretRef:
-      name: sops-age

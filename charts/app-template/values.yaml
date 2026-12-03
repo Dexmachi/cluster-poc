@@ -1,10 +1,19 @@
 # Default values for app-template.
+#
+# Os padrões são seguros (itens 8 e 9 da revisão de segurança):
+# - container não-root, sem capabilities, sem escalonamento de privilégio, root FS somente leitura;
+# - token da ServiceAccount NÃO montado no pod;
+# - rotas publicadas só em HTTPS e só com uma decisão explícita de autenticação;
+# - egress bloqueado por padrão (a NetworkPolicy default-isolation do namespace),
+#   liberado explicitamente em networkPolicy.egress.
 replicaCount: 1
 
 image:
-  repository: nginxdemos/hello
+  # Imagem de exemplo não-root (porta 8080). Use sempre tag fixa ou digest:
+  # a política disallow-mutable-image-tags bloqueia "latest" e imagens sem tag.
+  repository: nginxdemos/nginx-hello
   pullPolicy: IfNotPresent
-  tag: "plain-text"
+  tag: "0.3-plain-text"
 
 imagePullSecrets: []
 nameOverride: ""
@@ -14,43 +23,75 @@ serviceAccount:
   create: false
   name: ""
 
+# Monta o token da ServiceAccount no pod. Só habilite se a app realmente chama a API
+# do Kubernetes: no incidente, o token montado em pods comprometidos foi o que permitiu
+# criar pods privilegiados.
+automountServiceAccountToken: false
+
 podAnnotations: {}
 podLabels: {}
 
-podSecurityContext: {}
-  # fsGroup: 2000
+# Compatível com Pod Security "restricted" (padrão dos namespaces de aplicação).
+# A imagem precisa declarar USER numérico (ex.: USER 101) ou defina runAsUser aqui.
+podSecurityContext:
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
 
-securityContext: {}
-  # capabilities:
-  #   drop:
-  #   - ALL
-  # readOnlyRootFilesystem: true
-  # runAsNonRoot: true
-  # runAsUser: 1000
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+# Diretórios graváveis (emptyDir), já que o root filesystem é somente leitura.
+tmpDirs:
+  - /tmp
 
 service:
   type: ClusterIP
   port: 80
-  targetPort: 80
+  targetPort: 8080
   name: http
 
-# Ingress via Traefik IngressRoute
+# Ingress via Traefik IngressRoute (somente HTTPS).
+#
+# Toda rota publicada precisa de UMA das opções abaixo, senão o chart não renderiza
+# (e a política require-ingress-auth-decision do Kyverno também bloqueia):
+#   - ingress.auth.*  -> algum mecanismo de proteção;
+#   - ingress.public  -> justificativa para a app ficar aberta (ex.: site institucional).
 ingress:
   enabled: false
   entryPoints:
-    - web
     - websecure
   host: ""
   tls:
     enabled: true
     clusterIssuer: letsencrypt-prod
+  # Cabeçalhos de segurança (HSTS, nosniff, frame-deny...) em todas as respostas.
+  securityHeaders: true
+  auth:
+    # Forward auth (ex.: oauth2-proxy com o IdP do lab, ou Teleport). A URL é chamada a
+    # cada request; 2xx libera, qualquer outro status bloqueia.
+    forwardAuth:
+      address: ""
+      trustForwardHeader: false
+      authResponseHeaders: []
+      # - X-Auth-Request-User
+      # - X-Auth-Request-Email
+    # Basic auth: nome de um Secret (no namespace da app) com a chave "users" no formato htpasswd.
+    basicAuthSecret: ""
+    # Restringe a origem (ex.: VPN). O Traefik vê o IP real (externalTrafficPolicy: Local).
+    ipAllowList: []
+    # - 172.16.1.0/24
+    # Middlewares de autenticação já existentes no namespace da app (nomes).
+    middlewares: []
+  # Justificativa para publicar SEM autenticação. Fica registrada na annotation
+  # security.lappis.rocks/public e no histórico do Git.
+  public: ""
+  # Middlewares adicionais (não de autenticação), por nome, no namespace da app.
   middlewares: []
-
-# Object Storage S3 via Rook-Ceph ObjectBucketClaim (OBC)
-s3:
-  enabled: false
-  bucketName: "" # Defaults to fullname if empty
-  storageClassName: ceph-bucket
 
 # Persistent Block Storage via Ceph RBD PVC
 persistence:
@@ -61,12 +102,40 @@ persistence:
   size: 5Gi
   mountPath: /data
 
-# NetworkPolicy para autorizar comunicação direta entre namespaces
+# NetworkPolicies adicionais. O namespace já tem "default-isolation" (gerada pelo Kyverno):
+#   ingress liberado só do Traefik e do próprio namespace;
+#   egress liberado só para o próprio namespace e o DNS.
+# Tudo o que estiver fora disso precisa ser declarado aqui.
 networkPolicy:
-  enabled: false
+  # Namespaces que podem chamar esta app diretamente (ingress).
+  # O namespace de origem também precisa liberar a saída (egress.toNamespaces do lado dele).
   allowFromNamespaces: []
     # - app-a
-    # - backend
+  egress:
+    # Namespaces que esta app pode chamar diretamente.
+    toNamespaces: []
+      # - backend
+    # IPs/redes fora do cluster (ex.: bancos em VMs). Portas opcionais.
+    toCIDRs: []
+      # - cidr: 10.0.0.71/32
+      #   ports:
+      #     - port: 5432
+      #       protocol: TCP
+    # Saída para a internet pública (exclui as faixas privadas RFC 1918).
+    internet: false
+    # Portas permitidas para a internet (vazio = todas).
+    internetPorts: []
+      # - port: 443
+      #   protocol: TCP
+    # Saída por NOME de domínio (requer Cilium: gera uma CiliumNetworkPolicy).
+    # Prefira isto a "internet: true": libera só os destinos que a app realmente usa.
+    toFQDNs: []
+      # - matchName: api.openai.com
+      # - matchPattern: "*.gov.br"
+    # Portas para os destinos de toFQDNs (vazio = 443/TCP).
+    fqdnPorts: []
+      # - port: "443"
+      #   protocol: TCP
 
 # Direct environment variables
 env: []
@@ -126,7 +195,7 @@ extraDeployments: []
   #   args: []
   #   inheritEnv: true     # Herda as variáveis 'env' globais
   #   inheritEnvFrom: true # Herda 'envFrom' globais
-  #   inheritS3: true      # Injeta credenciais do S3 se s3.enabled=true
+  #   tmpDirs: []          # Opcional: sobrescreve tmpDirs do root
   #   resources:
   #     requests:
   #       cpu: 50m

@@ -8,12 +8,16 @@ spec:
   retryInterval: 30s
   path: ./clusters/dev/base/security
   prune: true
+  serviceAccountName: kustomize-controller
   dependsOn:
     - name: 02-storage-cluster
-  sourceRef:
-    kind: GitRepository
-    name: flux-system
+    - name: 01-governance-policies
+    - name: 03-platform
+  # Esta fase tem Secrets cifrados com SOPS. As outras não recebem acesso à chave.
   decryption:
     provider: sops
     secretRef:
       name: sops-age
+  sourceRef:
+    kind: GitRepository
+    name: flux-system

@@ -1,0 +1,25 @@
+# Token de join do teleport-kube-agent (método kubernetes, JWKS estático). Sem segredo:
+# o Teleport valida o JWT da ServiceAccount do agente contra as chaves públicas do cluster.
+#
+# Aplicar (no Teleport, com um usuário que tenha permissão de editar tokens):
+#   1. obtenha as chaves públicas de assinatura de tokens do cluster:
+#        kubectl get --raw /openid/v1/jwks
+#   2. cole a saída em static_jwks.jwks abaixo;
+#   3. tctl create -f governance/teleport/join-token.yaml
+#
+# Ao recriar o cluster (nova CA), as chaves mudam: repita os passos 1-3.
+kind: token
+version: v2
+metadata:
+  name: lappis-dev-kube-agent
+spec:
+  roles: [Kube]
+  join_method: kubernetes
+  kubernetes:
+    type: static_jwks
+    static_jwks:
+      jwks: |
+        <COLAR AQUI a saída de: kubectl get --raw /openid/v1/jwks>
+    allow:
+      # namespace:serviceaccount do agente (release "teleport-kube-agent" no namespace "teleport")
+      - service_account: "teleport:teleport-teleport-kube-agent"

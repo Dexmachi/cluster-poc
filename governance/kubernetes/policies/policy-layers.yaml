@@ -1,0 +1,97 @@
+# Impede criar workloads em namespaces de plataforma, exceto pelos controladores autorizados.
+#
+# Item 6 da revisão de segurança: a versão anterior só verificava Deployment, StatefulSet
+# e DaemonSet. Pods avulsos, Jobs e CronJobs, que foram justamente o que o atacante criou
+# no incidente, passavam.
+#
+# Observação: um cluster-admin consegue apagar esta política. Ela protege contra
+# identidades com permissões parciais (SAs comprometidas, grupos do Teleport), não contra cluster-admin.
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: enforce-semantic-layers
+  annotations:
+    policies.kyverno.io/title: Enforce Semantic Layers
+    policies.kyverno.io/category: Best Practices
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/description: Impede a criacao de workloads em namespaces reservados de infraestrutura e plataforma.
+spec:
+  background: false
+  rules:
+    - name: restrict-base-namespaces
+      match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+                - Job
+                - CronJob
+                - Deployment
+                - StatefulSet
+                - DaemonSet
+                - ReplicaSet
+              namespaces:
+                - kube-system
+                - flux-system
+                - kyverno
+                - rook-ceph
+                - cert-manager
+                - traefik
+                - openbao
+                - velero
+                - teleport
+              operations:
+                - CREATE
+      exclude:
+        any:
+          - subjects:
+              # Controladores do Kubernetes (ReplicaSet, Job, CronJob, DaemonSet etc.)
+              - kind: ServiceAccount
+                name: "*"
+                namespace: kube-system
+              # Mirror pods de static pods (kube-apiserver, etcd...) criados pelo kubelet
+              - kind: Group
+                name: system:nodes
+              # Controladores internos do RKE2 (helm-controller embutido, que instala canal,
+              # coredns, metrics-server etc. via Jobs no kube-system).
+              - kind: User
+                name: system:rke2-controller
+              - kind: User
+                name: system:kube-controller-manager
+              - kind: User
+                name: system:kube-scheduler
+              # Flux
+              - kind: ServiceAccount
+                name: helm-controller
+                namespace: flux-system
+              - kind: ServiceAccount
+                name: kustomize-controller
+                namespace: flux-system
+              # Operadores dos próprios componentes
+              - kind: ServiceAccount
+                name: "*"
+                namespace: rook-ceph
+              - kind: ServiceAccount
+                name: "*"
+                namespace: cert-manager
+              - kind: ServiceAccount
+                name: "*"
+                namespace: kyverno
+              - kind: ServiceAccount
+                name: "*"
+                namespace: openbao
+              - kind: ServiceAccount
+                name: "*"
+                namespace: traefik
+              - kind: ServiceAccount
+                name: "*"
+                namespace: velero
+      validate:
+        failureAction: Enforce
+        message: "Operacao bloqueada: nao e permitido criar workloads manuais em namespaces de infraestrutura de base."
+        deny:
+          conditions:
+            any:
+              - key: "{{ request.operation }}"
+                operator: Equals
+                value: CREATE

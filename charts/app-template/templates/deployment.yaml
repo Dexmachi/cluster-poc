@@ -30,6 +30,7 @@ spec:
       {{- else if .Values.serviceAccount.name }}
       serviceAccountName: {{ .Values.serviceAccount.name }}
       {{- end }}
+      automountServiceAccountToken: {{ .Values.automountServiceAccountToken }}
       {{- with .Values.podSecurityContext }}
       securityContext:
         {{- toYaml . | nindent 8 }}
@@ -58,34 +59,36 @@ spec:
           resources:
             {{- toYaml . | nindent 12 }}
           {{- end }}
-          {{- if or .Values.env }}
+          {{- if .Values.env }}
           env:
             {{- toYaml .Values.env | nindent 12 }}
           {{- end }}
-          {{- if or .Values.s3.enabled .Values.envFrom }}
+          {{- with .Values.envFrom }}
           envFrom:
-            {{- if .Values.s3.enabled }}
-            - configMapRef:
-                name: {{ include "app-template.bucketName" . }}
-                optional: true
-            - secretRef:
-                name: {{ include "app-template.bucketName" . }}
-                optional: true
-            {{- end }}
-            {{- with .Values.envFrom }}
             {{- toYaml . | nindent 12 }}
-            {{- end }}
           {{- end }}
-          {{- if .Values.persistence.enabled }}
+          {{- if or .Values.persistence.enabled .Values.tmpDirs }}
           volumeMounts:
+            {{- if .Values.persistence.enabled }}
             - name: data
               mountPath: {{ .Values.persistence.mountPath | default "/data" }}
+            {{- end }}
+            {{- range .Values.tmpDirs }}
+            - name: {{ include "app-template.tmpVolumeName" . }}
+              mountPath: {{ . }}
+            {{- end }}
           {{- end }}
-      {{- if .Values.persistence.enabled }}
+      {{- if or .Values.persistence.enabled .Values.tmpDirs }}
       volumes:
+        {{- if .Values.persistence.enabled }}
         - name: data
           persistentVolumeClaim:
             claimName: {{ include "app-template.fullname" . }}
+        {{- end }}
+        {{- range .Values.tmpDirs }}
+        - name: {{ include "app-template.tmpVolumeName" . }}
+          emptyDir: {}
+        {{- end }}
       {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:

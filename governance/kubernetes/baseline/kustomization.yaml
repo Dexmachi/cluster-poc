@@ -1,0 +1,9 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# Camada base de governança: aplicada antes de qualquer componente (fase 00).
+# Não depende de CRDs, então pode existir antes do Kyverno e do cert-manager.
+resources:
+  - namespaces.yaml
+  - platform-rbac.yaml
+  - apps-deployer.yaml
+  - kyverno-rbac.yaml

@@ -8,12 +8,9 @@ spec:
   retryInterval: 30s
   path: ./clusters/dev/base/storage/rook-ceph-cluster
   prune: true
+  serviceAccountName: kustomize-controller
   dependsOn:
     - name: 02-storage-operator
   sourceRef:
     kind: GitRepository
     name: flux-system
-  decryption:
-    provider: sops
-    secretRef:
-      name: sops-age

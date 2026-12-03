@@ -1,0 +1,74 @@
+# RBAC da equipe de plataforma (namespaces de sistema e recursos de cluster).
+#
+# O onboarding automático (policy-onboarding.yaml) NÃO gera <ns>-view/<ns>-dev/<ns>-admin
+# para namespaces de sistema: um grupo "teleport:kube-system:admin" seria admin do
+# kube-system e um "teleport:flux-system:dev" teria exec no kustomize-controller.
+# Em vez disso, o acesso a esses namespaces é explícito e cluster-wide, em dois níveis:
+#
+# - teleport:platform:view  -> leitura de tudo, sem Secrets (uso diário / diagnóstico);
+# - teleport:platform:admin -> cluster-admin (break-glass). No Teleport, a role que
+#   concede esse grupo deve exigir Access Request aprovado e MFA por sessão
+#   (require_session_mfa) e ter TTL curto.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: platform-cluster-read
+rules:
+  - apiGroups: [""]
+    resources: ["nodes", "namespaces", "persistentvolumes"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["storage.k8s.io"]
+    resources: ["storageclasses", "csidrivers", "csinodes", "volumeattachments"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apiextensions.k8s.io"]
+    resources: ["customresourcedefinitions"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["clusterroles", "clusterrolebindings", "roles", "rolebindings"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["admissionregistration.k8s.io"]
+    resources: ["mutatingwebhookconfigurations", "validatingwebhookconfigurations"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["metrics.k8s.io"]
+    resources: ["nodes", "pods"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: teleport-platform-view
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  # "view" nativo do Kubernetes: não inclui Secrets nem exec.
+  name: view
+subjects:
+  - kind: Group
+    name: teleport:platform:view
+    apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: teleport-platform-cluster-read
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: platform-cluster-read
+subjects:
+  - kind: Group
+    name: teleport:platform:view
+    apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: teleport-platform-admin
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-admin
+subjects:
+  - kind: Group
+    name: teleport:platform:admin
+    apiGroup: rbac.authorization.k8s.io

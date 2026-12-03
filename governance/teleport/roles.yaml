@@ -1,0 +1,133 @@
+# Roles do Teleport (camada TP: RBAC de pessoas). Aplicar com: tctl create -f roles.yaml
+#
+# Cada role do Teleport entrega um GRUPO do Kubernetes; o que o grupo pode fazer é definido
+# no cluster (RBAC):
+#   - teleport:<ns>:view|dev|admin -> gerados pelo Kyverno em todo namespace de aplicação
+#     (governance/kubernetes/policies/policy-onboarding.yaml)
+#   - teleport:platform:view|admin -> governance/kubernetes/baseline/platform-rbac.yaml
+#
+# Regras comuns: sessões de no máximo 8h, MFA por sessão e gravação de sessão (padrão do Teleport).
+# Acesso de admin à plataforma só por Access Request aprovado por outra pessoa.
+#
+# Revise com a versão do seu Teleport (18.x) antes de aplicar.
+
+# ---------------------------------------------------------------------------
+# Plataforma
+# ---------------------------------------------------------------------------
+kind: role
+version: v7
+metadata:
+  name: platform-view
+spec:
+  options:
+    max_session_ttl: 8h
+    require_session_mfa: true
+  allow:
+    kubernetes_labels:
+      env: dev
+    kubernetes_groups: ["teleport:platform:view"]
+    kubernetes_resources:
+      - kind: "*"
+        namespace: "*"
+        name: "*"
+        verbs: ["get", "list", "watch"]
+---
+# Break-glass: cluster-admin. Ninguém recebe esta role diretamente; só via Access Request.
+kind: role
+version: v7
+metadata:
+  name: platform-admin
+spec:
+  options:
+    max_session_ttl: 1h
+    require_session_mfa: true
+  allow:
+    kubernetes_labels:
+      env: dev
+    kubernetes_groups: ["teleport:platform:admin"]
+    kubernetes_resources:
+      - kind: "*"
+        namespace: "*"
+        name: "*"
+        verbs: ["*"]
+---
+# Quem pode PEDIR platform-admin (equipe de plataforma).
+kind: role
+version: v7
+metadata:
+  name: platform-admin-requester
+spec:
+  allow:
+    request:
+      roles: ["platform-admin"]
+      thresholds:
+        - approve: 1
+          deny: 1
+      suggested_reviewers: []
+---
+# Quem pode APROVAR pedidos de platform-admin (nunca o próprio solicitante).
+kind: role
+version: v7
+metadata:
+  name: platform-admin-approver
+spec:
+  allow:
+    review_requests:
+      roles: ["platform-admin"]
+---
+# ---------------------------------------------------------------------------
+# Aplicações: um trio de roles por namespace. Exemplo para "example-app".
+# Copie o bloco para cada namespace de aplicação novo.
+# ---------------------------------------------------------------------------
+kind: role
+version: v7
+metadata:
+  name: example-app-view
+spec:
+  options:
+    max_session_ttl: 8h
+  allow:
+    kubernetes_labels:
+      env: dev
+    kubernetes_groups: ["teleport:example-app:view"]
+    kubernetes_resources:
+      - kind: "*"
+        namespace: "example-app"
+        name: "*"
+        verbs: ["get", "list", "watch"]
+---
+kind: role
+version: v7
+metadata:
+  name: example-app-dev
+spec:
+  options:
+    max_session_ttl: 8h
+    require_session_mfa: true
+  allow:
+    kubernetes_labels:
+      env: dev
+    kubernetes_groups: ["teleport:example-app:dev"]
+    kubernetes_resources:
+      - kind: "*"
+        namespace: "example-app"
+        name: "*"
+        verbs: ["*"]
+---
+kind: role
+version: v7
+metadata:
+  name: example-app-admin
+spec:
+  options:
+    max_session_ttl: 4h
+    require_session_mfa: true
+  allow:
+    kubernetes_labels:
+      env: dev
+    kubernetes_groups: ["teleport:example-app:admin"]
+    kubernetes_resources:
+      - kind: "*"
+        namespace: "example-app"
+        name: "*"
+        verbs: ["*"]

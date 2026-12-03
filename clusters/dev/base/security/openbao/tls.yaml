@@ -1,0 +1,90 @@
+# PKI interna para o OpenBao (item 4).
+#
+# Antes: listener com tls_disable = 1, e o token do Vault/OpenBao trafegava em texto claro
+# (NodePort 30200 e IngressRoute HTTP).
+#
+# Cadeia:
+#   ClusterIssuer internal-selfsigned -> Certificate internal-ca (CA, ns cert-manager)
+#   ClusterIssuer internal-ca -> certificado do servidor OpenBao (ns openbao)
+#                             -> bundle com a CA para o kustomize-controller e o token rotator (ns flux-system)
+#
+# Clientes externos (sops nas máquinas dos operadores) precisam confiar nessa CA:
+#   kubectl -n cert-manager get secret internal-ca -o jsonpath='{.data.ca\.crt}' | base64 -d > openbao-ca.crt
+#   export VAULT_CACERT=$PWD/openbao-ca.crt
+#
+# Observação: o OpenBao só relê o certificado ao reiniciar (ou com SIGHUP). Quando o
+# cert-manager renovar o certificado (30 dias antes de expirar), reinicie o pod.
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: internal-selfsigned
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: internal-ca
+  namespace: cert-manager
+spec:
+  isCA: true
+  commonName: lappis-internal-ca
+  secretName: internal-ca
+  duration: 87600h # 10 anos
+  privateKey:
+    algorithm: ECDSA
+    size: 384
+  issuerRef:
+    name: internal-selfsigned
+    kind: ClusterIssuer
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: internal-ca
+spec:
+  ca:
+    secretName: internal-ca
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: openbao-server-tls
+  namespace: openbao
+spec:
+  secretName: openbao-server-tls
+  duration: 8760h # 1 ano
+  renewBefore: 720h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  dnsNames:
+    - openbao.lappis.rocks
+    - openbao-openbao
+    - openbao-openbao.openbao
+    - openbao-openbao.openbao.svc
+    - openbao-openbao.openbao.svc.cluster.local
+    - localhost
+  ipAddresses:
+    - 127.0.0.1
+  issuerRef:
+    name: internal-ca
+    kind: ClusterIssuer
+---
+# Só para disponibilizar o ca.crt no flux-system (o Secret gerado contém ca.crt).
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: openbao-ca-bundle
+  namespace: flux-system
+spec:
+  secretName: openbao-ca-bundle
+  commonName: openbao-client.flux-system
+  duration: 8760h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  issuerRef:
+    name: internal-ca
+    kind: ClusterIssuer

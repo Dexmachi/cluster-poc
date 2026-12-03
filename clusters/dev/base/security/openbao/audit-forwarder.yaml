@@ -1,0 +1,104 @@
+# Envio do audit do OpenBao para a VM de audit (fora do cluster).
+#
+# Fluxo:
+#   OpenBao --audit "socket" (127.0.0.1:9090, dentro do pod)--> Vector (sidecar)
+#          --TCP + mTLS, JSON por linha--> VM de audit (AUDIT_VM:6514)
+#   OpenBao --audit "file" (stdout)--> kubectl logs (cópia local)
+#
+# Por que um sidecar, e não o socket do OpenBao direto para a VM:
+#   - o device "socket" não tem TLS: o audit (caminhos, políticas, IPs de origem) iria em texto
+#     claro pela rede;
+#   - um device de rede que trava BLOQUEIA todas as requisições do OpenBao ("OpenBao will not
+#     complete any requests until the blocked audit device can write"). Com o Vector em
+#     localhost, a VM fora do ar só enche o buffer em disco do Vector; o OpenBao segue
+#     respondendo, e o Flux continua decifrando os Secrets.
+#
+# ANTES DO DEPLOY, preencher:
+#   1. AUDIT_VM:6514 em vector.yaml (IP/DNS e porta do receptor na VM de audit);
+#   2. ca.crt em openbao-audit-remote-ca (CA que assinou o certificado do receptor na VM).
+#   Sem a CA válida o Vector não sobe, e o pod do OpenBao fica NotReady.
+#
+# Na VM de audit, o receptor precisa:
+#   - escutar TCP com TLS (rsyslog imtcp+gtls, Vector, Fluent Bit, syslog-ng...);
+#   - exigir certificado de cliente assinado pela CA interna do cluster (mTLS). Para exportar:
+#       kubectl -n cert-manager get secret internal-ca -o jsonpath='{.data.ca\.crt}' | base64 -d
+#   - aceitar a porta só a partir dos IPs dos nós do cluster (o Cilium faz SNAT para o IP do nó).
+# Cada linha recebida é um evento JSON do audit do OpenBao (valores sensíveis em HMAC).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: openbao-audit-forwarder
+  namespace: openbao
+data:
+  vector.yaml: |
+    data_dir: /var/lib/vector
+    api:
+      enabled: false
+    sources:
+      openbao_audit:
+        type: socket
+        mode: tcp
+        # Só dentro do pod: nada fora dele consegue injetar eventos falsos.
+        address: 127.0.0.1:9090
+        decoding:
+          codec: bytes
+        framing:
+          method: newline_delimited
+    sinks:
+      audit_vm:
+        type: socket
+        inputs: [openbao_audit]
+        mode: tcp
+        address: "AUDIT_VM:6514" # TODO: IP/DNS e porta do receptor na VM de audit
+        encoding:
+          codec: text
+        framing:
+          method: newline_delimited
+        tls:
+          enabled: true
+          verify_certificate: true
+          verify_hostname: true
+          ca_file: /etc/vector/remote-ca/ca.crt
+          crt_file: /etc/vector/client-tls/tls.crt
+          key_file: /etc/vector/client-tls/tls.key
+        # Se a VM cair, os eventos ficam aqui até ela voltar. Cheio, descarta os novos em vez
+        # de bloquear (bloquear travaria o OpenBao); a cópia no stdout continua completa.
+        buffer:
+          type: disk
+          max_size: 1073741824 # 1 GiB
+          when_full: drop_newest
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: openbao-audit-remote-ca
+  namespace: openbao
+data:
+  # TODO: CA que assinou o certificado do receptor na VM de audit (PEM).
+  ca.crt: |
+    -----BEGIN CERTIFICATE-----
+    PREENCHER
+    -----END CERTIFICATE-----
+---
+# Certificado de cliente do Vector: a VM de audit só aceita quem apresenta um certificado da
+# CA interna do cluster.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: openbao-audit-forwarder-tls
+  namespace: openbao
+spec:
+  secretName: openbao-audit-forwarder-tls
+  commonName: openbao-audit-forwarder.openbao
+  duration: 2160h # 90 dias
+  renewBefore: 360h
+  usages:
+    - digital signature
+    - client auth
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  issuerRef:
+    name: internal-ca
+    kind: ClusterIssuer

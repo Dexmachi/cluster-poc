@@ -1,0 +1,44 @@
+{{- /*
+Egress por nome de domínio (camada Cilium). Só é gerada quando networkPolicy.egress.toFQDNs
+não está vazio, e exige o CRD do Cilium (cluster com cni: cilium).
+
+Para o Cilium aprender quais IPs correspondem a cada nome, as consultas DNS da app passam
+pelo proxy DNS do Cilium: por isso a regra de DNS abaixo tem "rules.dns".
+É uma política ADITIVA: o restante continua bloqueado pela default-isolation do namespace.
+*/ -}}
+{{- $egress := (.Values.networkPolicy | default dict).egress | default dict }}
+{{- if $egress.toFQDNs }}
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: {{ include "app-template.fullname" . }}-fqdn-egress
+  labels:
+    {{- include "app-template.labels" . | nindent 4 }}
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  egress:
+    # DNS do cluster, inspecionado pelo proxy DNS do Cilium
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+          rules:
+            dns:
+              - matchPattern: "*"
+    # Destinos liberados por nome
+    - toFQDNs:
+        {{- toYaml $egress.toFQDNs | nindent 8 }}
+      toPorts:
+        - ports:
+            {{- if $egress.fqdnPorts }}
+            {{- toYaml $egress.fqdnPorts | nindent 12 }}
+            {{- else }}
+            - port: "443"
+              protocol: TCP
+            {{- end }}
+{{- end }}

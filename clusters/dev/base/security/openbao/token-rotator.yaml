@@ -1,51 +1,115 @@
+# Token do OpenBao usado pelo Flux para decifrar SOPS (fator "hc_vault" do .sops.yaml).
+#
+# Fluxo:
+#   1. O CronJob roda com uma SA própria (sops-token-rotator), não com a do kustomize-controller.
+#   2. Ela faz login no OpenBao pelo auth "kubernetes" (role flux-sops). O OpenBao valida o JWT
+#      da SA e devolve um token de vida curta (TTL 12h) cuja única permissão é
+#      transit/decrypt/sops-key (governance/openbao/policies/flux-sops-decrypt.hcl).
+#   3. O token é gravado na chave "sops.vault-token" do Secret de decriptação do Flux
+#      (sops-age). O Flux relê esse Secret a cada reconciliação: a rotação vale na hora,
+#      sem reiniciar o kustomize-controller.
+#
+# A SA só tem "patch" no Secret sops-age: consegue escrever o token, mas não consegue LER
+# a chave age que está no mesmo Secret.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: sops-token-rotator
+  namespace: flux-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: sops-token-rotator
+  namespace: flux-system
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["sops-age"]
+    verbs: ["patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: sops-token-rotator
+  namespace: flux-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: sops-token-rotator
+subjects:
+  - kind: ServiceAccount
+    name: sops-token-rotator
+    namespace: flux-system
+---
 apiVersion: batch/v1
 kind: CronJob
 metadata:
   name: openbao-sops-token-rotator
   namespace: flux-system
 spec:
-  schedule: "0 */12 * * *"
+  # A cada 4h, com token de 12h: sobram duas tentativas antes de o token atual expirar.
+  schedule: "0 */4 * * *"
+  concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 1
-  failedJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 3
   jobTemplate:
     spec:
+      backoffLimit: 3
       template:
         spec:
-          serviceAccountName: kustomize-controller
+          serviceAccountName: sops-token-rotator
           restartPolicy: OnFailure
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 100
+            runAsGroup: 101
+            seccompProfile:
+              type: RuntimeDefault
+          volumes:
+            - name: openbao-ca
+              secret:
+                secretName: openbao-ca-bundle
+                items:
+                  - key: ca.crt
+                    path: ca.crt
           containers:
             - name: rotator
-              image: curlimages/curl:8.7.1
+              image: curlimages/curl:8.23.0
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              volumeMounts:
+                - name: openbao-ca
+                  mountPath: /etc/openbao-ca
+                  readOnly: true
               command:
                 - /bin/sh
                 - -c
                 - |
-                  set -e
-                  echo "==> Lendo JWT da ServiceAccount do Kustomize Controller..."
-                  K8S_TOKEN=$(cat /var/run/secrets/kubernetes.io/serviceaccount/token)
+                  set -eu
+                  SA_DIR=/var/run/secrets/kubernetes.io/serviceaccount
+                  K8S_TOKEN=$(cat "$SA_DIR/token")
 
-                  echo "==> Solicitando token de curta duração ao OpenBao..."
-                  LOGIN_PAYLOAD=$(printf '{"jwt": "%s", "role": "sops-kustomize"}' "$K8S_TOKEN")
-
-                  RESPONSE=$(curl -s -X POST \
+                  echo "==> Login no OpenBao (auth kubernetes, role flux-sops)..."
+                  RESPONSE=$(curl -sS --fail --cacert /etc/openbao-ca/ca.crt -X POST \
                     -H "Content-Type: application/json" \
-                    -d "$LOGIN_PAYLOAD" \
-                    http://openbao-openbao.openbao.svc.cluster.local:8200/v1/auth/kubernetes/login)
+                    -d "{\"jwt\": \"$K8S_TOKEN\", \"role\": \"flux-sops\"}" \
+                    https://openbao-openbao.openbao.svc:8200/v1/auth/kubernetes/login)
 
                   NEW_VAULT_TOKEN=$(echo "$RESPONSE" | grep -o '"client_token":"[^"]*' | cut -d'"' -f4)
-
                   if [ -z "$NEW_VAULT_TOKEN" ]; then
-                    echo "ERRO: Falha ao autenticar no OpenBao!"
-                    echo "$RESPONSE"
+                    echo "ERRO: login no OpenBao falhou."
                     exit 1
                   fi
 
-                  echo "==> Token gerado com sucesso! Atualizando o secret sops-security..."
-                  # Atualiza apenas o VAULT_TOKEN via API do Kubernetes
-                  curl -s -k -X PATCH \
+                  echo "==> Gravando sops.vault-token no Secret sops-age..."
+                  curl -sS --fail --cacert "$SA_DIR/ca.crt" -X PATCH \
                     -H "Authorization: Bearer $K8S_TOKEN" \
                     -H "Content-Type: application/strategic-merge-patch+json" \
-                    -d "{\"stringData\": {\"VAULT_TOKEN\": \"$NEW_VAULT_TOKEN\"}}" \
-                    https://kubernetes.default.svc/api/v1/namespaces/flux-system/secrets/sops-security
+                    -d "{\"stringData\": {\"sops.vault-token\": \"$NEW_VAULT_TOKEN\"}}" \
+                    https://kubernetes.default.svc/api/v1/namespaces/flux-system/secrets/sops-age > /dev/null
 
-                  echo "==> Rotação de token concluída com sucesso!"
+                  echo "==> Token rotacionado."

@@ -1,4 +1,12 @@
-{{- if or (and .Values.networkPolicy .Values.networkPolicy.enabled) (and .Values.networkPolicy .Values.networkPolicy.allowFromNamespaces) -}}
+{{- /*
+Complementa a NetworkPolicy "default-isolation" (gerada pelo Kyverno no namespace),
+que já nega ingress e egress por padrão. NetworkPolicies são aditivas: aqui só se libera.
+*/ -}}
+{{- $np := .Values.networkPolicy | default dict }}
+{{- $egress := $np.egress | default dict }}
+{{- $hasIngress := $np.allowFromNamespaces }}
+{{- $hasEgress := or $egress.toNamespaces $egress.toCIDRs $egress.internet }}
+{{- if or $hasIngress $hasEgress }}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -8,16 +16,53 @@ metadata:
 spec:
   podSelector:
     matchLabels:
-      {{- include "app-template.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
   policyTypes:
+    {{- if $hasIngress }}
     - Ingress
+    {{- end }}
+    {{- if $hasEgress }}
+    - Egress
+    {{- end }}
+  {{- if $hasIngress }}
   ingress:
-    {{- if .Values.networkPolicy.allowFromNamespaces }}
     - from:
-        {{- range .Values.networkPolicy.allowFromNamespaces }}
+        {{- range $np.allowFromNamespaces }}
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: {{ . | quote }}
         {{- end }}
+  {{- end }}
+  {{- if $hasEgress }}
+  egress:
+    {{- range $egress.toNamespaces }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ . | quote }}
     {{- end }}
+    {{- range $egress.toCIDRs }}
+    - to:
+        - ipBlock:
+            cidr: {{ .cidr }}
+      {{- with .ports }}
+      ports:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    {{- end }}
+    {{- if $egress.internet }}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 169.254.0.0/16
+      {{- with $egress.internetPorts }}
+      ports:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    {{- end }}
+  {{- end }}
 {{- end }}

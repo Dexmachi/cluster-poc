@@ -1,0 +1,45 @@
+# Painel de governança: Policy Reporter (UI + plugin Kyverno).
+# Mostra, por namespace e por política, o que está em conformidade e o que viola as regras
+# (PolicyReports gerados pelo Kyverno no modo background).
+#
+# Acesso: só ClusterIP, sem Ingress. Hoje:
+#   kubectl -n kyverno port-forward svc/policy-reporter-ui 8082:8080
+#   e abra http://localhost:8082
+# Quando o teleport-kube-agent estiver ativo, publique como Teleport App Access
+# (autenticado e auditado), nunca como Ingress público.
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: HelmRepository
+metadata:
+  name: policy-reporter
+  namespace: flux-system
+spec:
+  interval: 1h
+  url: https://kyverno.github.io/policy-reporter
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: policy-reporter
+  namespace: flux-system
+spec:
+  serviceAccountName: helm-controller
+  interval: 1h
+  targetNamespace: kyverno
+  install:
+    createNamespace: false
+  chart:
+    spec:
+      chart: policy-reporter
+      version: "3.11.2"
+      sourceRef:
+        kind: HelmRepository
+        name: policy-reporter
+        namespace: flux-system
+  values:
+    ui:
+      enabled: true
+    plugin:
+      kyverno:
+        enabled: true
+    ingress:
+      enabled: false
