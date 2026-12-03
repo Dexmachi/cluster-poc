@@ -128,7 +128,15 @@ fi
 
 # --- 6. Unseal -----------------------------------------------------------------------
 step "6/9 Unseal (3 de 5 chaves)"
-for pod in $(kubectl -n openbao get pods -l app.kubernetes.io/name=openbao -o jsonpath='{.items[*].metadata.name}'); do
+# Ordem importa em HA: a réplica 0 (inicializada) primeiro; as outras entram no raft sozinhas
+# (retry_join) depois que ela é destravada, e só então aceitam unseal.
+for pod in $(kubectl -n openbao get pods -l app.kubernetes.io/name=openbao -o jsonpath='{.items[*].metadata.name}' | tr ' ' '\n' | sort); do
+  for _ in $(seq 1 60); do
+    [ "$(json_bool "$(bao_status "$pod")" initialized)" = "true" ] && break
+    echo "  esperando $pod entrar no raft..."
+    sleep 5
+  done
+  [ "$(json_bool "$(bao_status "$pod")" initialized)" = "true" ] || die "$pod não entrou no raft (veja: kubectl -n openbao logs $pod -c openbao)."
   for _ in 1 2 3 4 5; do
     [ "$(json_bool "$(bao_status "$pod")" sealed)" = "false" ] && break
     echo "  $pod está selado. Digite uma chave de unseal (não aparece na tela):"
