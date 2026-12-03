@@ -1,0 +1,9 @@
+# O namespace é declarado aqui, e não criado pelo Helm (install.createNamespace).
+# Com storageNamespace = targetNamespace, o helm-controller lê o histórico do release no
+# namespace da app ANTES de instalar. Se o namespace não existe, também não existe o
+# RoleBinding do apps-deployer (gerado pelo Kyverno quando o namespace é criado), e o
+# release falha com "secrets is forbidden".
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: example-app
