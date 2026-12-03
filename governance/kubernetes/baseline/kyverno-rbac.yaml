@@ -43,3 +43,18 @@ rules:
   - apiGroups: ["rbac.authorization.k8s.io"]
     resources: ["roles", "rolebindings"]
     verbs: ["get", "list", "watch"]
+---
+# Scan em background da policy require-ingress-auth-decision: o reports controller precisa
+# ler as rotas do Traefik (CRDs, que o "view" agregado do chart não cobre).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kyverno:reports-controller:traefik-routes
+  labels:
+    app.kubernetes.io/component: reports-controller
+    app.kubernetes.io/part-of: kyverno
+    rbac.kyverno.io/aggregate-to-reports-controller: "true"
+rules:
+  - apiGroups: ["traefik.io"]
+    resources: ["ingressroutes", "ingressroutetcps"]
+    verbs: ["get", "list", "watch"]
