@@ -197,7 +197,10 @@ cluster com o Flux antigo.
 
 ## Pendências
 
-- Interface web via Teleport App Access e login OIDC.
+- Login OIDC na interface web pelo **gitlab.com** (Application de grupo, escopos `openid profile email`,
+  grupos por `groups_direct` em subgrupos dedicados). Aguardando alguém com Owner no grupo do lab.
+  O mesmo OIDC pode substituir o `userpass` do OpenBao. O Teleport Community não serve de IdP:
+  só tem SSO por GitHub (OIDC e GitLab são da Enterprise).
 
 - Verificação de assinatura dos commits (`verify` no `GitRepository`) está comentada até
   existirem as chaves GPG.
