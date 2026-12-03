@@ -11,6 +11,7 @@
 #   7. Exporta a CA interna e descobre como alcançar o OpenBao (DNS ou port-forward).
 #   8. Configura o OpenBao (governance/openbao/bootstrap.sh) com o root token.
 #   9. Cria o seu login pessoal e revoga o root token.
+#  10. Dispara o rotator uma vez, para o Flux ter token do OpenBao sem esperar o CronJob (4h).
 #
 # Nada de segredo é gravado em arquivo: chaves de unseal e root token só passam pelo terminal.
 #
@@ -49,7 +50,7 @@ command -v "$BAO" >/dev/null 2>&1 || die "CLI do OpenBao não encontrada. Instal
 [ -d "$FLUX_DIR" ] || die "diretório $FLUX_DIR não existe (rode na raiz do repositório)."
 
 # --- 1. Cluster de destino -----------------------------------------------------------
-step "1/9 Cluster de destino"
+step "1/10 Cluster de destino"
 CTX="$(kubectl config current-context 2>/dev/null || echo '?')"
 SERVER="$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}' 2>/dev/null || echo '?')"
 echo "  KUBECONFIG: ${KUBECONFIG:-~/.kube/config}"
@@ -60,7 +61,7 @@ read -r -p "  É este o cluster que vai receber o POC? Digite 'sim' para continu
 [ "$answer" = "sim" ] || die "abortado pelo usuário."
 
 # --- 2. Flux -------------------------------------------------------------------------
-step "2/9 Flux e fases"
+step "2/10 Flux e fases"
 if kubectl get crd kustomizations.kustomize.toolkit.fluxcd.io >/dev/null 2>&1 \
    && kubectl -n flux-system get kustomization flux-system >/dev/null 2>&1; then
   ok "Flux já instalado (Kustomization flux-system existe)."
@@ -78,7 +79,7 @@ done
 ok "Controllers prontos; o Flux passa a se gerenciar pelo Git (gotk-sync.yaml)."
 
 # --- 3. sops-age ---------------------------------------------------------------------
-step "3/9 Secret sops-age"
+step "3/10 Secret sops-age"
 if kubectl -n flux-system get secret sops-age >/dev/null 2>&1; then
   ok "sops-age já existe (não sobrescrevo: pode conter o token do OpenBao)."
 else
@@ -90,7 +91,7 @@ else
 fi
 
 # --- 4. Fases ------------------------------------------------------------------------
-step "4/9 Esperando as fases (timeout $PHASE_TIMEOUT cada)"
+step "4/10 Esperando as fases (timeout $PHASE_TIMEOUT cada)"
 for ks in 00-governance-baseline 01-governance 01-governance-policies 02-storage-operator \
           02-storage-cluster 03-platform 03-platform-config 04-security; do
   if kubectl -n flux-system wait "kustomization/$ks" --for=condition=Ready --timeout="$PHASE_TIMEOUT" >/dev/null 2>&1; then
@@ -114,7 +115,7 @@ bao_status() { kubectl -n openbao exec "$1" -c openbao -- bao status -format=jso
 json_bool() { grep -o "\"$2\": *[a-z]*" <<<"$1" | awk '{print $2}'; }
 
 # --- 5. Init -------------------------------------------------------------------------
-step "5/9 Inicialização do OpenBao"
+step "5/10 Inicialização do OpenBao"
 STATUS="$(bao_status "$POD")"
 if [ "$(json_bool "$STATUS" initialized)" = "true" ]; then
   ok "já inicializado."
@@ -127,7 +128,7 @@ else
 fi
 
 # --- 6. Unseal -----------------------------------------------------------------------
-step "6/9 Unseal (3 de 5 chaves)"
+step "6/10 Unseal (3 de 5 chaves)"
 # Ordem importa em HA: a réplica 0 (inicializada) primeiro; as outras entram no raft sozinhas
 # (retry_join) depois que ela é destravada, e só então aceitam unseal.
 for pod in $(kubectl -n openbao get pods -l app.kubernetes.io/name=openbao -o jsonpath='{.items[*].metadata.name}' | tr ' ' '\n' | sort); do
@@ -147,7 +148,7 @@ for pod in $(kubectl -n openbao get pods -l app.kubernetes.io/name=openbao -o js
 done
 
 # --- 7. Acesso -----------------------------------------------------------------------
-step "7/9 Acesso ao OpenBao"
+step "7/10 Acesso ao OpenBao"
 kubectl -n cert-manager get secret internal-ca -o jsonpath='{.data.ca\.crt}' | base64 -d > "$OPENBAO_CA_FILE"
 export VAULT_CACERT="$PWD/$OPENBAO_CA_FILE"
 ok "CA interna em $OPENBAO_CA_FILE (pública; use em VAULT_CACERT)."
@@ -169,7 +170,7 @@ else
 fi
 
 # --- 8. Configuração -----------------------------------------------------------------
-step "8/9 Configuração do OpenBao (transit, políticas, auth)"
+step "8/10 Configuração do OpenBao (transit, políticas, auth)"
 if [ -z "${VAULT_TOKEN:-}" ]; then
   read -r -s -p "  Root token (não aparece na tela): " VAULT_TOKEN; echo
   export VAULT_TOKEN
@@ -177,7 +178,7 @@ fi
 ./governance/openbao/bootstrap.sh
 
 # --- 9. Login pessoal e revogação do root --------------------------------------------
-step "9/9 Login pessoal e revogação do root token"
+step "9/10 Login pessoal e revogação do root token"
 read -r -p "  Seu usuário no OpenBao (vazio para pular): " OPERATOR
 if [ -n "$OPERATOR" ]; then
   read -r -p "  Perfil [admin]: " PROFILE
@@ -191,6 +192,21 @@ if [ -n "$SELF_POLICIES" ]; then
   else
     warn "root token NÃO revogado. Revogue depois: bao token revoke -self"
   fi
+fi
+
+# --- 10. Token do Flux -----------------------------------------------------------------
+# O CronJob só roda a cada 4h; sem um token no sops-age o Flux não decifra nada com OpenBao.
+step "10/10 Token do OpenBao para o Flux (primeira execução do rotator)"
+ROTATOR_JOB="openbao-sops-token-rotator-bootstrap-$(date +%s)"
+if kubectl -n flux-system create job --from=cronjob/openbao-sops-token-rotator "$ROTATOR_JOB" >/dev/null; then
+  if kubectl -n flux-system wait --for=condition=complete "job/$ROTATOR_JOB" --timeout=3m >/dev/null 2>&1; then
+    ok "token do Flux gravado no sops-age (job $ROTATOR_JOB)."
+  else
+    warn "o job $ROTATOR_JOB não terminou em 3m. Veja: kubectl -n flux-system logs job/$ROTATOR_JOB"
+  fi
+else
+  warn "não consegui criar o job. Rode depois:"
+  warn "kubectl -n flux-system create job --from=cronjob/openbao-sops-token-rotator rotator-init"
 fi
 
 echo -e "\n${G}Bootstrap concluído.${N}"
