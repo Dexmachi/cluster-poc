@@ -35,9 +35,14 @@ spec:
         memory: 128Mi
       limits:
         memory: 512Mi
-    enableRbdDriver: true
-    enableCephFSDriver: false
-    csi:
-      enableRbdDriver: true
-      enableCephFSDriver: false
-      provisionerReplicas: 1
+    # Rook 1.21: os drivers CSI são do ceph-csi-operator. As antigas chaves
+    # enableRbdDriver/enableCephFSDriver/provisionerReplicas não existem mais no chart;
+    # os drivers ficam em ../rook-ceph-cluster/csi-drivers.yaml (só RBD).
+    ceph-csi-operator:
+      controllerManager:
+        manager:
+          env:
+            # Nomes das SAs dos plugins = <prefixo><driver>-ctrlplugin-sa. O chart do Rook
+            # deixa vazio, mas o RBAC (../rook-ceph-cluster/csi-rbac.yaml, igual ao
+            # csi-operator.yaml oficial do Rook) usa "ceph-csi-".
+            csiServiceAccountPrefix: ceph-csi-

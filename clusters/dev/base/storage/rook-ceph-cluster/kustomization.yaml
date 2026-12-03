@@ -3,4 +3,5 @@ kind: Kustomization
 resources:
   - cluster.yaml
   - pools.yaml
+  - csi-rbac.yaml
   - csi-drivers.yaml
