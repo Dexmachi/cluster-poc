@@ -38,7 +38,10 @@ spec:
     ingress:
       enabled: true
       host: app.lappis.rocks
-
-    s3:
-      enabled: true
-      bucketName: example-app-storage
+      # Toda rota precisa declarar como é protegida (ou justificar ingress.public).
+      # App de demonstração: só redes internas (o Traefik vê o IP real do cliente).
+      auth:
+        ipAllowList:
+          - 10.0.0.0/8
+          - 172.16.0.0/12
+          - 192.168.0.0/16
