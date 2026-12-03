@@ -23,7 +23,7 @@ governance/
 
 ## Camadas de segurança
 
-Baseado em `docs/separacao.md`. **Status:** ✅ ativo · ⚠️ parcial · ⏳ pendente (precisa de algo externo).
+Cada ferramenta tem uma página em [`docs/ferramentas/`](../docs/ferramentas/README.md). **Status:** ✅ ativo · ⚠️ parcial · ⏳ pendente (precisa de algo externo).
 
 | Camada | O que protege | Controle | Onde | Status |
 |---|---|---|---|---|
@@ -40,7 +40,7 @@ Baseado em `docs/separacao.md`. **Status:** ✅ ativo · ⚠️ parcial · ⏳ p
 | **Backup** | Recuperação | Velero (desligado) | `clusters/dev/base/security/velero/` | ⏳ desligado até existir o S3 dedicado (RustFS); o object store do Ceph foi removido |
 
 Camadas que ficam **fora** do cluster e deste repositório (nó e host): RKE2 com CIS, audit log da
-API, firewall da `:6443`, SSH só com chave. Ver `docs/revisao-seguranca.md`, item 2.
+API, firewall da `:6443`, SSH só com chave. Ver [`docs/ferramentas/cilium-rke2.md`](../docs/ferramentas/cilium-rke2.md).
 
 ---
 
@@ -93,6 +93,18 @@ kubectl -n kyverno port-forward svc/policy-reporter-ui 8082:8080
 
 Sem Ingress, de propósito. Quando o agente do Teleport estiver ativo, publique como Teleport
 App Access (autenticado e auditado).
+
+## Interface do Flux
+
+```bash
+make flux-ui
+# http://localhost:9080
+```
+
+Servida pelo Flux Operator, só por port-forward. Roda com a identidade fixa `flux-web:view`,
+que só tem o ClusterRole `view` (`kubernetes/baseline/flux-web-rbac.yaml`): vê o estado do
+GitOps, mas não dispara reconcile, suspend nem restart. Detalhes em
+[`docs/ferramentas/flux.md`](../docs/ferramentas/flux.md#interface-web).
 
 ---
 

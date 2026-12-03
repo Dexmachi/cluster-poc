@@ -38,6 +38,15 @@ spec:
     # Rook 1.21: os drivers CSI são do ceph-csi-operator. As antigas chaves
     # enableRbdDriver/enableCephFSDriver/provisionerReplicas não existem mais no chart;
     # os drivers ficam em ../rook-ceph-cluster/csi-drivers.yaml (só RBD).
+    # cephcsi fixado em v3.17.0: a partir da v3.18 a imagem é Rocky Linux 10, que exige CPU
+    # x86-64-v3 (AVX2). O lappis2 não tem AVX2 e as VMs usam x86-64-v2-AES, onde a v3.18
+    # morre com "Fatal glibc error: CPU does not support x86-64-v3". A v3.17 (base Ceph v20,
+    # EL9) roda em v2; testada com o ceph-csi-operator v1.1.0 (provisiona e monta RBD).
+    # Só suba de versão quando todas as lâminas suportarem x86-64-v3.
+    csi:
+      cephcsi:
+        repository: quay.io/cephcsi/cephcsi
+        tag: v3.17.0
     ceph-csi-operator:
       controllerManager:
         manager:

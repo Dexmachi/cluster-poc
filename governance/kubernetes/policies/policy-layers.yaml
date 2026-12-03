@@ -72,12 +72,13 @@ spec:
           'system:kube-controller-manager',
           'system:kube-scheduler'
         ])
-    # Flux
+    # Flux (o flux-operator cria os Deployments dos controllers a partir do FluxInstance)
     - name: not-flux
       expression: >-
         !(request.userInfo.username in [
           'system:serviceaccount:flux-system:helm-controller',
-          'system:serviceaccount:flux-system:kustomize-controller'
+          'system:serviceaccount:flux-system:kustomize-controller',
+          'system:serviceaccount:flux-system:flux-operator'
         ])
     # Operadores dos próprios componentes, cada um no seu namespace.
     - name: not-platform-operators

@@ -8,4 +8,4 @@ resources:
   - ir.yaml
   - token-rotator.yaml
 # unseal-keys.yaml foi removido (item 4): o root token e as chaves de unseal não ficam
-# mais no Git nem num Secret do cluster. Ver docs/revisao-seguranca.md.
+# mais no Git nem num Secret do cluster. Ver docs/ferramentas/openbao.md.

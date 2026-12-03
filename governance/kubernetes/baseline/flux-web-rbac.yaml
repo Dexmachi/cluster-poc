@@ -1,0 +1,22 @@
+# Identidade da interface web do Flux (Flux Operator, porta 9080).
+#
+# A interface está em modo "Anonymous" (clusters/dev/flux-system/flux-operator/values.yaml):
+# todo acesso usa o usuário flux-web-anonymous e o grupo flux-web:view, por impersonation.
+# Este binding é tudo o que esse grupo pode fazer: o ClusterRole "view" do Kubernetes
+# (leitura, sem Secrets), que já agrega os CRDs do Flux e os ResourceSets do operador.
+# Sem verbos de escrita, as ações da interface (reconcile, suspend, restart) ficam bloqueadas.
+#
+# A interface só é alcançável por port-forward (make flux-ui). Quem consegue fazer
+# port-forward no flux-system já tem mais poder do que este grupo.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: flux-web-view
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: view
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: flux-web:view

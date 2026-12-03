@@ -88,13 +88,13 @@ spec:
             capabilities:
               drop: ["ALL"]
       # Storage integrado (raft). O OpenBao 2.x não tem mais o backend "file"
-      # ("unknown storage type file"). Com raft, subir para 3 réplicas depois (HA) é só
-      # mudar replicas e adicionar retry_join.
+      # ("unknown storage type file"). 3 réplicas em HA: inicialize a openbao-openbao-0;
+      # as outras entram no raft sozinhas (retry_join) e precisam de unseal cada uma.
       standalone:
         enabled: false
       ha:
         enabled: true
-        replicas: 1
+        replicas: 3
         raft:
           enabled: true
           setNodeId: true
@@ -109,6 +109,20 @@ spec:
             }
             storage "raft" {
               path = "/openbao/data"
+              # As réplicas entram no raft pelas outras (a que estiver inicializada responde).
+              # O certificado precisa ter *.openbao-openbao-internal (tls.yaml).
+              retry_join {
+                leader_api_addr     = "https://openbao-openbao-0.openbao-openbao-internal:8200"
+                leader_ca_cert_file = "/openbao/tls/ca.crt"
+              }
+              retry_join {
+                leader_api_addr     = "https://openbao-openbao-1.openbao-openbao-internal:8200"
+                leader_ca_cert_file = "/openbao/tls/ca.crt"
+              }
+              retry_join {
+                leader_api_addr     = "https://openbao-openbao-2.openbao-openbao-internal:8200"
+                leader_ca_cert_file = "/openbao/tls/ca.crt"
+              }
             }
             service_registration "kubernetes" {}
             # Audit declarado aqui, não via "bao audit enable": desde a v2.3.2 o OpenBao só

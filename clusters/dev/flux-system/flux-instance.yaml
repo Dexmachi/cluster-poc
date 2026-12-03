@@ -1,0 +1,97 @@
+# Instalação do Flux, declarada para o Flux Operator (flux-operator.yaml).
+#
+# Substitui o gotk-components.yaml / gotk-sync.yaml do "flux bootstrap": o operador gera os
+# controllers e o par GitRepository + Kustomization "flux-system" que sincroniza este diretório.
+# Referência: https://fluxoperator.dev/docs/crd/fluxinstance/
+#
+# O nome precisa ser "flux", no namespace do operador.
+apiVersion: fluxcd.controlplane.io/v1
+kind: FluxInstance
+metadata:
+  name: flux
+  namespace: flux-system
+  annotations:
+    fluxcd.controlplane.io/reconcileEvery: "1h"
+    fluxcd.controlplane.io/reconcileArtifactEvery: "10m"
+    fluxcd.controlplane.io/reconcileTimeout: "5m"
+spec:
+  distribution:
+    # Versão fixa (regra de supply chain: nada de ranges). Para atualizar, troque aqui.
+    version: "2.9.5"
+    registry: "ghcr.io/fluxcd"
+  components:
+    - source-controller
+    - kustomize-controller
+    - helm-controller
+    - notification-controller
+  cluster:
+    type: kubernetes
+    # medium: --concurrent=10 e --requeue-dependency=5s no kustomize/helm-controller
+    # (uma fase que espera outra tenta de novo a cada 5s, não a cada 30s).
+    size: medium
+    # Multi-tenancy lockdown. O operador adiciona:
+    #   --no-cross-namespace-refs=true      (kustomize, helm e notification-controller)
+    #   --no-remote-bases=true              (kustomize-controller)
+    #   --default-service-account=apps-deployer (kustomize e helm-controller)
+    # e põe serviceAccountName: kustomize-controller na Kustomization "flux-system".
+    # Um Kustomization/HelmRelease sem serviceAccountName roda como apps-deployer, que não é
+    # cluster-admin; as fases de plataforma declaram a SA privilegiada explicitamente.
+    multitenant: true
+    tenantDefaultServiceAccount: apps-deployer
+    # NetworkPolicies do flux-system (as mesmas do flux bootstrap): ingress de outros
+    # namespaces só nas portas de métricas e no webhook do notification-controller.
+    networkPolicy: true
+    domain: cluster.local
+  sync:
+    kind: GitRepository
+    # Repositório público via HTTPS: o Flux só lê, sem deploy key. Para um repositório
+    # privado, use ssh://git@... com pullSecret: flux-system (deploy key só leitura).
+    url: https://github.com/Dexmachi/cluster-poc.git
+    ref: refs/heads/main
+    path: clusters/dev/flux-system
+    interval: 1m
+  kustomize:
+    patches:
+      # O operador gera o Namespace só com PSA "warn". Aqui o PSA restricted é obrigatório.
+      - target:
+          kind: Namespace
+          name: flux-system
+        patch: |
+          apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: flux-system
+            labels:
+              pod-security.kubernetes.io/enforce: restricted
+              pod-security.kubernetes.io/enforce-version: latest
+      # O kustomize-controller fala com o OpenBao (fator hc_vault do SOPS) em TLS com a CA
+      # interna. O Secret openbao-ca-bundle é criado pela fase 04 (openbao/tls.yaml); até lá,
+      # optional: true deixa o controller subir sem ele.
+      - target:
+          kind: Deployment
+          name: kustomize-controller
+        patch: |
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: kustomize-controller
+          spec:
+            template:
+              spec:
+                containers:
+                  - name: manager
+                    env:
+                      - name: VAULT_CACERT
+                        value: /etc/openbao-ca/ca.crt
+                    volumeMounts:
+                      - name: openbao-ca
+                        mountPath: /etc/openbao-ca
+                        readOnly: true
+                volumes:
+                  - name: openbao-ca
+                    secret:
+                      secretName: openbao-ca-bundle
+                      optional: true
+                      items:
+                        - key: ca.crt
+                          path: ca.crt

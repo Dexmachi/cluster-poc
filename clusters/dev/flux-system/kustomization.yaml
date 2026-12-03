@@ -1,8 +1,11 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
+# Raiz do GitOps, sincronizada pela Kustomization "flux-system" que o Flux Operator gera a
+# partir do FluxInstance. O próprio Flux (controllers, patches de segurança, sync) é declarado
+# em flux-instance.yaml; não há mais gotk-components.yaml / gotk-sync.yaml.
 resources:
-  - gotk-components.yaml
-  - gotk-sync.yaml
+  - flux-operator.yaml
+  - flux-instance.yaml
   - 00-governance-baseline.yaml
   - 01-governance.yaml
   - 01-governance-policies.yaml
@@ -12,110 +15,13 @@ resources:
   - 03-platform-config.yaml
   - 04-security.yaml
   - 05-apps.yaml
-patches:
-  # PSA: os controladores do Flux já são compatíveis com o perfil "restricted".
-  - patch: |
-      apiVersion: v1
-      kind: Namespace
-      metadata:
-        name: flux-system
-        labels:
-          pod-security.kubernetes.io/enforce: restricted
-          pod-security.kubernetes.io/enforce-version: latest
-    target:
-      kind: Namespace
-      name: flux-system
 
-  # kustomize-controller:
-  # - CA interna do OpenBao para o hc_vault do SOPS (VAULT_CACERT). O token do OpenBao NÃO
-  #   vem mais por variável de ambiente: fica na chave "sops.vault-token" do Secret de
-  #   decriptação (sops-age), que o Flux relê a cada reconciliação. Antes, o envFrom só era
-  #   lido quando o pod iniciava, então a rotação do token não tinha efeito.
-  # - multi-tenancy lockdown: sem referências entre namespaces e, quando o objeto
-  #   não declara serviceAccountName, impersona a SA "apps-deployer" (sem cluster-admin).
-  - patch: |
-      apiVersion: apps/v1
-      kind: Deployment
-      metadata:
-        name: kustomize-controller
-        namespace: flux-system
-      spec:
-        template:
-          spec:
-            containers:
-              - name: manager
-                env:
-                  - name: VAULT_CACERT
-                    value: /etc/openbao-ca/ca.crt
-                volumeMounts:
-                  - name: openbao-ca
-                    mountPath: /etc/openbao-ca
-                    readOnly: true
-            volumes:
-              - name: openbao-ca
-                secret:
-                  secretName: openbao-ca-bundle
-                  optional: true
-                  items:
-                    - key: ca.crt
-                      path: ca.crt
-    target:
-      kind: Deployment
-      name: kustomize-controller
-  - patch: |
-      - op: add
-        path: /spec/template/spec/containers/0/args/-
-        value: --no-cross-namespace-refs=true
-      - op: add
-        path: /spec/template/spec/containers/0/args/-
-        value: --default-service-account=apps-deployer
-      # A cada push, cada fase espera as dependências aplicarem a revisão nova
-      # (00 -> 01 -> 03 -> 05). Com o padrão de 30s entre checagens, uma mudança numa
-      # app levava minutos para chegar ao cluster. 5s mantém a ordem e tira essa espera.
-      - op: add
-        path: /spec/template/spec/containers/0/args/-
-        value: --requeue-dependency=5s
-    target:
-      kind: Deployment
-      name: "(kustomize-controller|helm-controller)"
-  - patch: |
-      - op: add
-        path: /spec/template/spec/containers/0/args/-
-        value: --no-cross-namespace-refs=true
-    target:
-      kind: Deployment
-      name: notification-controller
-
-  # Com o lockdown, objetos de plataforma precisam declarar a SA privilegiada explicitamente.
-  - patch: |
-      apiVersion: kustomize.toolkit.fluxcd.io/v1
-      kind: Kustomization
-      metadata:
-        name: flux-system
-        namespace: flux-system
-      spec:
-        serviceAccountName: kustomize-controller
-    target:
-      kind: Kustomization
-      name: flux-system
-
-  # Verificação de assinatura dos commits (item 10). Para ativar:
-  #   1. exporte as chaves GPG públicas de quem pode commitar na main:
-  #      gpg --export --armor <KEY_ID> > /tmp/keys.asc
-  #   2. crie o secret (fora do Git ou via SOPS):
-  #      kubectl -n flux-system create secret generic flux-git-signers --from-file=author1.asc=/tmp/keys.asc
-  #   3. descomente o patch abaixo. Sem o secret, o GitRepository para de sincronizar.
-  # - patch: |
-  #     apiVersion: source.toolkit.fluxcd.io/v1
-  #     kind: GitRepository
-  #     metadata:
-  #       name: flux-system
-  #       namespace: flux-system
-  #     spec:
-  #       verify:
-  #         mode: HEAD
-  #         secretRef:
-  #           name: flux-git-signers
-  #   target:
-  #     kind: GitRepository
-  #     name: flux-system
+# Values do operador num ConfigMap (HelmRelease flux-operator, valuesFrom). Nome fixo, sem
+# hash: o kustomize não atualiza referências dentro de HelmRelease.
+configMapGenerator:
+  - name: flux-operator-values
+    namespace: flux-system
+    files:
+      - values.yaml=flux-operator/values.yaml
+    options:
+      disableNameSuffixHash: true

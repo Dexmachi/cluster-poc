@@ -1,0 +1,35 @@
+# Values do Helm chart do Flux Operator (oci://ghcr.io/controlplaneio-fluxcd/charts/flux-operator).
+#
+# Usado em dois lugares, para não divergir:
+#   - scripts/bootstrap.sh (helm upgrade -i, antes de o Flux existir);
+#   - HelmRelease flux-operator (../flux-operator.yaml), via ConfigMap gerado por
+#     ../kustomization.yaml. Depois do bootstrap, só o Git muda o operador.
+
+# O operador cria os Deployments do Flux no flux-system; prioridade de componente do cluster.
+priorityClassName: system-cluster-critical
+
+web:
+  enabled: true
+  config:
+    # Interface web (porta 9080). Sem autenticação configurada, a interface roda com a
+    # identidade do próprio operador (cluster-admin). "Anonymous" fixa uma identidade e o
+    # backend faz impersonation dela em toda chamada à API: o RBAC do grupo abaixo
+    # (governance/kubernetes/baseline/flux-web-rbac.yaml) é o limite, só leitura.
+    authentication:
+      type: Anonymous
+      anonymous:
+        username: flux-web-anonymous
+        groups:
+          - flux-web:view
+    # Ações (reconcile, suspend, restart) também passam pelo RBAC do usuário; com o grupo
+    # acima, que só lê, elas ficam bloqueadas.
+    userActions:
+      access: Impersonated
+  # A NetworkPolicy do chart libera a 9080 para TODOS os namespaces. Sem ela, as
+  # NetworkPolicies do flux-system (FluxInstance, cluster.networkPolicy) bloqueiam a porta,
+  # e o acesso fica só por port-forward (make flux-ui). Publicar depois via Teleport App
+  # Access, com OIDC, nunca por Ingress aberto.
+  networkPolicy:
+    create: false
+  ingress:
+    enabled: false

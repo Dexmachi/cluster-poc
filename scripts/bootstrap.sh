@@ -3,7 +3,7 @@
 #
 # Etapas (cada uma é pulada se já estiver feita, então dá para rodar de novo):
 #   1. Confirma o cluster de destino (evita aplicar no cluster errado).
-#   2. Instala o Flux e as fases (clusters/dev/flux-system).
+#   2. Instala o Flux Operator (helm) e o FluxInstance; o operador instala o Flux e as fases.
 #   3. Cria o Secret sops-age (chave age do POC).
 #   4. Espera as fases de plataforma e o pod do OpenBao.
 #   5. Inicializa o OpenBao (operator init): as chaves aparecem SÓ no seu terminal.
@@ -43,7 +43,7 @@ cleanup() { [ -n "$PF_PID" ] && kill "$PF_PID" 2>/dev/null || true; }
 trap cleanup EXIT
 
 # --- 0. Pré-requisitos ---------------------------------------------------------------
-for bin in kubectl curl; do command -v "$bin" >/dev/null || die "'$bin' não encontrado no PATH."; done
+for bin in kubectl helm curl; do command -v "$bin" >/dev/null || die "'$bin' não encontrado no PATH."; done
 BAO="${BAO:-bao}"
 command -v "$BAO" >/dev/null 2>&1 || BAO=vault
 command -v "$BAO" >/dev/null 2>&1 || die "CLI do OpenBao não encontrada. Instale: brew install openbao"
@@ -60,23 +60,36 @@ kubectl get nodes -o wide 2>/dev/null | sed 's/^/  /' || die "não foi possível
 read -r -p "  É este o cluster que vai receber o POC? Digite 'sim' para continuar: " answer
 [ "$answer" = "sim" ] || die "abortado pelo usuário."
 
-# --- 2. Flux -------------------------------------------------------------------------
-step "2/10 Flux e fases"
-if kubectl get crd kustomizations.kustomize.toolkit.fluxcd.io >/dev/null 2>&1 \
-   && kubectl -n flux-system get kustomization flux-system >/dev/null 2>&1; then
-  ok "Flux já instalado (Kustomization flux-system existe)."
+# --- 2. Flux Operator e Flux -----------------------------------------------------------
+# O Flux não é mais instalado por gotk-components.yaml: o Flux Operator lê o FluxInstance
+# (flux-instance.yaml) e instala os controllers e o sync deste repositório. O operador entra
+# por helm só aqui; depois, o HelmRelease flux-operator (Git) assume o release.
+step "2/10 Flux Operator, Flux e fases"
+OPERATOR_CHART="oci://ghcr.io/controlplaneio-fluxcd/charts/flux-operator"
+OPERATOR_VERSION="$(sed -n 's/^ *tag: *"\{0,1\}\([0-9][^"]*\)"\{0,1\}$/\1/p' "$FLUX_DIR/flux-operator.yaml" | head -1)"
+[ -n "$OPERATOR_VERSION" ] || die "não achei a versão do operador em $FLUX_DIR/flux-operator.yaml."
+
+if kubectl -n flux-system get fluxinstance flux >/dev/null 2>&1; then
+  ok "Flux Operator e FluxInstance já existem (o Git gerencia os dois)."
 else
-  # CRDs primeiro: os Kustomizations das fases são CRs do próprio Flux.
-  kubectl apply --server-side -f "$FLUX_DIR/gotk-components.yaml" >/dev/null
-  kubectl wait --for=condition=Established crd --all --timeout=120s >/dev/null
-  ok "CRDs e controllers do Flux aplicados."
+  if kubectl -n flux-system get kustomization flux-system >/dev/null 2>&1; then
+    # Cluster instalado pelo flux bootstrap antigo (gotk-components). A migração no lugar
+    # depende de ordem (o operador precisa assumir antes de o Flux antigo ler o commit sem os
+    # gotk-*, senão ele mesmo apaga os controllers) e o Kyverno bloqueia criar o operador à
+    # mão no flux-system. Para a POC, o caminho suportado é recriar o cluster.
+    die "este cluster tem Flux do flux bootstrap antigo, sem FluxInstance. Recrie o cluster e rode make bootstrap de novo (ver docs/ferramentas/flux.md, seção Migração)."
+  fi
+  helm upgrade -i flux-operator "$OPERATOR_CHART" --version "$OPERATOR_VERSION" \
+    --namespace flux-system --create-namespace \
+    -f "$FLUX_DIR/flux-operator/values.yaml" --wait --timeout 5m >/dev/null \
+    || die "falha ao instalar o Flux Operator $OPERATOR_VERSION."
+  ok "Flux Operator $OPERATOR_VERSION instalado."
+  kubectl apply --server-side -f "$FLUX_DIR/flux-instance.yaml" >/dev/null
+  ok "FluxInstance aplicado; o operador instala o Flux e o sync do Git."
 fi
-# Sempre reaplica: os patches de segurança dos controllers e as fases ficam iguais ao Git.
-kubectl apply --server-side --force-conflicts -k "$FLUX_DIR" >/dev/null
-for d in $(kubectl -n flux-system get deploy -o name); do
-  kubectl -n flux-system rollout status "$d" --timeout=300s >/dev/null
-done
-ok "Controllers prontos; o Flux passa a se gerenciar pelo Git (gotk-sync.yaml)."
+kubectl -n flux-system wait fluxinstance/flux --for=condition=Ready --timeout=10m >/dev/null \
+  || die "FluxInstance não ficou pronto. Veja: kubectl -n flux-system describe fluxinstance flux"
+ok "Flux pronto; a partir daqui o Git manda (inclusive no FluxInstance e no operador)."
 
 # --- 3. sops-age ---------------------------------------------------------------------
 step "3/10 Secret sops-age"

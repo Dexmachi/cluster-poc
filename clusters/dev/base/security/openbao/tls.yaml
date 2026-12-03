@@ -65,6 +65,13 @@ spec:
     - openbao-openbao.openbao
     - openbao-openbao.openbao.svc
     - openbao-openbao.openbao.svc.cluster.local
+    # Endereço de cada réplica no raft (retry_join usa https://openbao-openbao-N.openbao-openbao-internal:8200).
+    - "*.openbao-openbao-internal"
+    - "*.openbao-openbao-internal.openbao.svc"
+    - "*.openbao-openbao-internal.openbao.svc.cluster.local"
+    # Services do modo HA (active/standby)
+    - openbao-openbao-active.openbao.svc
+    - openbao-openbao-standby.openbao.svc
     - localhost
   ipAddresses:
     - 127.0.0.1

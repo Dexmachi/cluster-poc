@@ -7,3 +7,4 @@ resources:
   - platform-rbac.yaml
   - apps-deployer.yaml
   - kyverno-rbac.yaml
+  - flux-web-rbac.yaml

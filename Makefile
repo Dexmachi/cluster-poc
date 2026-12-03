@@ -27,12 +27,14 @@ install-hooks: ## Ativa os Git Hooks do repositório (.githooks)
 
 ##@ Bootstrap
 .PHONY: bootstrap
-bootstrap: ## Sobe tudo do zero, guiado: Flux, fases, sops-age, init/unseal e configuração do OpenBao
+bootstrap: ## Sobe tudo do zero, guiado: Flux Operator, Flux, fases, sops-age, init/unseal e configuração do OpenBao
 	@./scripts/bootstrap.sh
 
 ##@ GitOps & Flux CD
 .PHONY: status
-status: ## Exibe o status dinâmico de Kustomizations, Sources e HelmReleases
+status: ## Exibe o status dinâmico do FluxInstance, Kustomizations, Sources e HelmReleases
+	@echo -e "\n$(YELLOW)─── FluxInstance (Flux Operator) ───$(RESET)"
+	@kubectl -n flux-system get fluxinstance flux 2>/dev/null || echo "FluxInstance não encontrado"
 	@echo -e "\n$(YELLOW)─── Flux Sources ───$(RESET)"
 	@flux get sources git -n flux-system 2>/dev/null || kubectl get gitrepositories -A
 	@echo -e "\n$(YELLOW)─── Flux Kustomizations ───$(RESET)"
@@ -66,6 +68,11 @@ reconcile-apps: ## Reconcilia apenas a fase 05-apps (Aplicações)
 	@echo -e "$(CYAN)Reconciliando 05-apps...$(RESET)"
 	@flux reconcile kustomization 05-apps --with-source
 	@echo -e "$(GREEN)✔ 05-apps sincronizado!$(RESET)"
+
+.PHONY: flux-ui
+flux-ui: ## Abre a interface web do Flux (Flux Operator, só leitura) em http://localhost:9080
+	@echo -e "$(CYAN)Interface do Flux em http://localhost:9080 (Ctrl+C para sair)$(RESET)"
+	@kubectl -n flux-system port-forward svc/flux-operator 9080:9080
 
 .PHONY: logs-flux
 logs-flux: ## Acompanha os logs em tempo real de todos os controladores do Flux
@@ -201,14 +208,14 @@ policy-violations: ## Lista as violações de políticas do Kyverno em todo o cl
 
 ##@ Storage & Rook-Ceph
 .PHONY: ceph-status
-ceph-status: ## Exibe a saúde de todos os CephClusters, BlockPools e ObjectStores
+ceph-status: ## Exibe a saúde dos CephClusters e BlockPools
 	@echo -e "$(YELLOW)─── Ceph Clusters ───$(RESET)"
 	@kubectl get cephcluster -n rook-ceph 2>/dev/null || kubectl get cephcluster -A
 	@echo -e "\n$(YELLOW)─── Ceph BlockPools ───$(RESET)"
 	@kubectl get cephblockpools -n rook-ceph 2>/dev/null || kubectl get cephblockpools -A
 
 
-##@ Backup & DR (Velero)
+##@ Backup & DR (Velero, desligado até existir o RustFS)
 .PHONY: backup-list
 backup-list: ## Lista todos os backups disponíveis no Velero
 	@velero backup get 2>/dev/null || kubectl get backups.velero.io -n velero

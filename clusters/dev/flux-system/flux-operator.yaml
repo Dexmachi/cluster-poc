@@ -1,0 +1,42 @@
+# Flux Operator: instala e mantém o Flux a partir do FluxInstance (flux-instance.yaml) e serve
+# a interface web do Flux.
+#
+# No bootstrap, o operador é instalado com helm (scripts/bootstrap.sh), porque ainda não existe
+# Flux. Depois, este HelmRelease assume o release "flux-operator" e as atualizações passam a vir
+# do Git: para subir de versão, troque a tag abaixo.
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: flux-operator
+  namespace: flux-system
+spec:
+  interval: 1h
+  url: oci://ghcr.io/controlplaneio-fluxcd/charts/flux-operator
+  ref:
+    tag: "0.64.0"
+  layerSelector:
+    mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
+    operation: copy
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: flux-operator
+  namespace: flux-system
+spec:
+  # Explícito: com multitenancy, um HelmRelease sem SA usaria o apps-deployer.
+  serviceAccountName: helm-controller
+  # Mesmo nome e namespace do release criado pelo bootstrap, para o helm-controller assumi-lo.
+  releaseName: flux-operator
+  interval: 1h
+  chartRef:
+    kind: OCIRepository
+    name: flux-operator
+  install:
+    crds: CreateReplace
+  upgrade:
+    crds: CreateReplace
+  valuesFrom:
+    - kind: ConfigMap
+      name: flux-operator-values
+      valuesKey: values.yaml
