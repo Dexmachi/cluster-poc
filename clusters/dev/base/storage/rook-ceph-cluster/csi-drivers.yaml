@@ -1,0 +1,45 @@
+# Drivers CSI do Ceph (Rook >= 1.21).
+#
+# Os drivers CSI passaram a ser gerenciados pelo ceph-csi-operator, configurado pelos CRs
+# OperatorConfig (padrões) e Driver (um por driver). O chart Helm do Rook instala o
+# operador e as CRDs, mas não cria esses CRs: o deploy/examples/operator.yaml do Rook cria.
+# Sem o Driver do RBD, nenhum provisionador roda e todo PVC de ceph-block fica Pending.
+#
+# Valores copiados do deploy/examples/operator.yaml do Rook v1.21.3. Só o RBD
+# (ceph-block): CephFS não é usado no POC.
+apiVersion: csi.ceph.io/v1
+kind: OperatorConfig
+metadata:
+  name: ceph-csi-operator-config
+  namespace: rook-ceph
+spec:
+  driverSpecDefaults:
+    log:
+      verbosity: 0
+    imageSet:
+      name: rook-csi-operator-image-set-configmap
+    enableMetadata: true
+    generateOMapInfo: false
+    fsGroupPolicy: File
+    deployCsiAddons: false
+    nodePlugin:
+      priorityClassName: system-node-critical
+      kubeletDirPath: /var/lib/kubelet
+      enableSeLinuxHostMount: false
+    controllerPlugin:
+      priorityClassName: system-cluster-critical
+      deploymentStrategy:
+        type: Recreate
+---
+apiVersion: csi.ceph.io/v1
+kind: Driver
+metadata:
+  # Precisa bater com o provisioner da StorageClass ceph-block (pools.yaml).
+  name: rook-ceph.rbd.csi.ceph.com
+  namespace: rook-ceph
+spec:
+  fsGroupPolicy: File
+  nodePlugin:
+    updateStrategy:
+      type: RollingUpdate
+  controllerPlugin: {}
