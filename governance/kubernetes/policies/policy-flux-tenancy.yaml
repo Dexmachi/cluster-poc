@@ -45,3 +45,37 @@ spec:
       message: "HelmReleases de aplicação: defina spec.targetNamespace fora dos namespaces de sistema."
     - expression: "object.spec.?storageNamespace.orValue('') == variables.targetNamespace"
       message: "HelmReleases de aplicação: use spec.storageNamespace igual ao spec.targetNamespace."
+---
+# O apps-deployer pode criar e aplicar (patch) namespaces, porque cada app declara o
+# próprio Namespace. Esta policy impede que ele use isso em namespaces de sistema
+# (por exemplo, para trocar o label de PSA do kube-system ou do flux-system).
+# Nos namespaces de aplicação, o PSA continua protegido por deny-psa-downgrade.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: flux-apps-namespaces
+  annotations:
+    policies.kyverno.io/title: Flux Apps Namespaces
+    policies.kyverno.io/category: Multi-Tenancy & Security
+    policies.kyverno.io/severity: high
+spec:
+  validationActions: [Deny]
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        resources: ["namespaces"]
+        operations: ["CREATE", "UPDATE"]
+  matchConditions:
+    - name: applied-by-apps-deployer
+      expression: "request.userInfo.username == 'system:serviceaccount:flux-system:apps-deployer'"
+  validations:
+    - expression: >-
+        !(object.metadata.name in [
+          'kube-system', 'kube-public', 'kube-node-lease', 'default', 'flux-system', 'kyverno',
+          'rook-ceph', 'cert-manager', 'traefik', 'openbao', 'velero', 'teleport'
+        ])
+      message: "O apps-deployer não pode criar nem alterar namespaces de sistema."

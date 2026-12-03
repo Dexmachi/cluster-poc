@@ -2,7 +2,9 @@
 # Substitui o cluster-admin do kustomize-controller/helm-controller para workloads de aplicação.
 #
 # Permissões:
-# - cluster: criar/ler namespaces (createNamespace do HelmRelease);
+# - cluster: criar/ler/aplicar namespaces (cada app declara o próprio Namespace). O Flux usa
+#   server-side apply, que é um "patch", então "patch" é necessário. Ele não pode tocar em
+#   namespaces de sistema: a policy flux-apps-namespaces (policy-flux-tenancy.yaml) barra;
 # - flux-system: gerenciar HelmRelease/HelmRepository/OCIRepository (sem acesso a Secrets);
 # - namespaces de aplicação: ClusterRole "admin" via RoleBinding gerado pelo Kyverno
 #   (policy-onboarding.yaml, regra generate-apps-deployer-rolebinding).
@@ -21,7 +23,7 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: ["namespaces"]
-    verbs: ["get", "list", "watch", "create"]
+    verbs: ["get", "list", "watch", "create", "patch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

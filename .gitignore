@@ -2,3 +2,6 @@
 *.tmp
 *.log
 .DS_Store
+
+# CA pública exportada pelo make bootstrap (não é segredo, mas é por cluster)
+openbao-ca.crt

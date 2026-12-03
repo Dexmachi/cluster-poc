@@ -486,54 +486,27 @@ kubectl get obc -A
 
 ## 7. Procedimento de Bootstrap (Do Zero)
 
-Caso precise subir este cluster do zero em um ambiente novo:
+Com o kubeconfig do cluster novo, na raiz do repositório:
 
-1. **Bootstrap do Flux:**
-   ```bash
-   flux bootstrap git \
-     --url=ssh://git@github.com/SEU-USER/chaos-cluster.git \
-     --branch=main \
-     --path=clusters/dev/flux-system
-   ```
+```bash
+export KUBECONFIG=~/.kube/<cluster>
+make bootstrap
+```
 
-2. **Injetar a Chave Age do SOPS:**
-   ```bash
-   cat ~/.config/sops/age/keys.txt | kubectl create secret generic sops-age \
-     -n flux-system \
-     --from-file=age.agekey=/dev/stdin
-   ```
+O `make bootstrap` (`scripts/bootstrap.sh`) faz tudo em ordem e pode ser rodado de novo: cada etapa é pulada se já estiver feita.
 
-3. **Acompanhar a orquestração automática das fases:**
-   ```bash
-   flux get kustomizations -w
-   ```
+1. **Confirma o cluster de destino** (mostra contexto, servidor e nós; só segue com `sim`).
+2. **Instala o Flux e as fases** (`clusters/dev/flux-system`). A partir daí o Flux se gerencia pelo Git (`gotk-sync.yaml`).
+3. **Cria o Secret `sops-age`** a partir de `sops.agekey` (ou `~/.config/sops/age/keys.txt`).
+4. **Espera as fases 00 a 04** e o pod do OpenBao.
+5. **Inicializa o OpenBao** (`bao operator init`, Shamir 3 de 5). As 5 chaves e o root token aparecem **só no seu terminal**: entregue cada chave a um custodiante diferente (fora do Git, do cluster e de chats).
+6. **Destrava (unseal)** pedindo 3 chaves, digitadas sem eco.
+7. **Exporta a CA interna** (`openbao-ca.crt`) e acessa o OpenBao por `https://openbao.lappis.rocks` ou, sem DNS/borda, por port-forward em `localhost:8200`.
+8. **Configura o OpenBao** (`governance/openbao/bootstrap.sh`): audit, transit `sops-key`, políticas, auth `kubernetes` (Flux) e `userpass` (pessoas).
+9. **Cria o seu login pessoal e revoga o root token.** Se precisar de root de novo, gere um temporário com o quórum de custodiantes (`bao operator generate-root`).
 
-4. **Inicializar e Destravar (Unseal) o OpenBao (após Fase 04):**
-   ```bash
-   kubectl exec -it openbao-openbao-0 -n openbao -- bao operator init -key-shares=5 -key-threshold=3
-   # Entregue cada uma das 5 Unseal Keys a um custodian diferente (fora do Git e fora do cluster).
+Pré-requisitos na máquina: `kubectl`, `curl` e a CLI `bao` (`brew install openbao`).
 
-   # Destravar o cofre (mínimo de 3 chaves - Shamir 3-of-5):
-   kubectl exec -it openbao-openbao-0 -n openbao -- bao operator unseal
-   kubectl exec -it openbao-openbao-0 -n openbao -- bao operator unseal
-   kubectl exec -it openbao-openbao-0 -n openbao -- bao operator unseal
-   ```
+Nada de segredo é gravado em arquivo: as chaves de unseal e o root token só passam pelo terminal. Antes, ficavam no `unseal-keys.yaml`, cifrado só com age: quem tivesse a chave age virava root do OpenBao, e o segundo fator do SOPS deixava de existir.
 
-5. **Configurar e revogar o Root Token:**
-   Use o root token só para configurar o transit (`sops-key`), o auth `kubernetes` (role `sops-kustomize`) e os usuários/políticas dos operadores. Depois, revogue-o:
-   ```bash
-   bao token revoke -self
-   ```
-   Se precisar de root de novo, gere um temporário com o quórum de custodians (`bao operator generate-root`).
-
-   > As chaves e o root token **não** ficam no Git nem em Secrets do cluster. Antes, ficavam no `unseal-keys.yaml`, cifrado só com age: quem tivesse a chave age virava root do OpenBao, e o segundo fator do SOPS deixava de existir.
-
-6. **Operação Contínua:**
-   Configure o OpenBao e crie os logins pessoais (com o root token só desta vez):
-   ```bash
-   make openbao-bootstrap
-   make openbao-operator OPERATOR=<usuario> PROFILE=admin
-   bao token revoke -self   # revoga o root token
-   ```
-   A partir daí o CronJob `openbao-sops-token-rotator` mantém o token de decriptação do Flux.
-
+Depois do bootstrap, o CronJob `openbao-sops-token-rotator` mantém o token de decriptação do Flux (a cada 4h). Alvos avulsos continuam disponíveis: `make bao-status`, `make bao-unseal`, `make openbao-bootstrap`, `make openbao-operator`.

@@ -25,6 +25,11 @@ install-hooks: ## Ativa os Git Hooks do repositório (.githooks)
 	@chmod +x .githooks/pre-commit
 	@echo -e "$(GREEN)✔ Git hooks configurados com sucesso (.githooks/pre-commit)!$(RESET)"
 
+##@ Bootstrap
+.PHONY: bootstrap
+bootstrap: ## Sobe tudo do zero, guiado: Flux, fases, sops-age, init/unseal e configuração do OpenBao
+	@./scripts/bootstrap.sh
+
 ##@ GitOps & Flux CD
 .PHONY: status
 status: ## Exibe o status dinâmico de Kustomizations, Sources e HelmReleases
@@ -257,8 +262,10 @@ template: ## Cria e inicializa um novo app a partir do app-template. Uso: make t
 	echo -e "$(CYAN)Gerando release.yaml para '$$APP_NAME'...$(RESET)"; \
 	printf "apiVersion: helm.toolkit.fluxcd.io/v2\nkind: HelmRelease\nmetadata:\n  name: %s\n  namespace: flux-system\nspec:\n  releaseName: %s\n  interval: 15m\n  targetNamespace: %s\n  storageNamespace: %s\n  install:\n    createNamespace: true\n    remediation:\n      retries: 3\n  upgrade:\n    remediation:\n      retries: 3\n  chart:\n    spec:\n      chart: ./charts/app-template\n      sourceRef:\n        kind: GitRepository\n        name: flux-system\n        namespace: flux-system\n  values:\n" "$$APP_NAME" "$$APP_NAME" "$$APP_NAME" "$$APP_NAME" > "$$TARGET_DIR/release.yaml"; \
 	sed 's/^/    /' charts/app-template/values.yaml >> "$$TARGET_DIR/release.yaml"; \
+	echo -e "$(CYAN)Gerando namespace.yaml para '$$APP_NAME'...$(RESET)"; \
+	printf "# Declarado aqui (e nao pelo Helm): o RoleBinding do apps-deployer so e gerado\n# quando o namespace existe, e o Helm precisa dele antes de instalar.\napiVersion: v1\nkind: Namespace\nmetadata:\n  name: %s\n" "$$APP_NAME" > "$$TARGET_DIR/namespace.yaml"; \
 	echo -e "$(CYAN)Gerando kustomization.yaml em '$$TARGET_DIR'...$(RESET)"; \
-	printf "apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources:\n  - release.yaml\n" > "$$TARGET_DIR/kustomization.yaml"; \
+	printf "apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources:\n  - namespace.yaml\n  - release.yaml\n" > "$$TARGET_DIR/kustomization.yaml"; \
 	MAIN_KUSTOMIZATION="clusters/$$CLUSTER_NAME/apps/kustomization.yaml"; \
 	if [ -f "$$MAIN_KUSTOMIZATION" ]; then \
 		if ! grep -q -- "- $$APP_NAME" "$$MAIN_KUSTOMIZATION"; then \
