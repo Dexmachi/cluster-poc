@@ -7,8 +7,15 @@ spec:
   releaseName: example-app
   interval: 15m
   targetNamespace: example-app
+  # Obrigatório (policy flux-apps-tenancy): histórico do Helm no namespace da app, não no flux-system.
+  storageNamespace: example-app
   install:
     createNamespace: true
+    remediation:
+      retries: 3
+  upgrade:
+    remediation:
+      retries: 3
   chart:
     spec:
       chart: ./charts/app-template
