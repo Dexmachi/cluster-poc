@@ -44,9 +44,6 @@ spec:
         - name: audit-forwarder-config
           configMap:
             name: openbao-audit-forwarder
-        - name: audit-forwarder-remote-ca
-          configMap:
-            name: openbao-audit-remote-ca
         - name: audit-forwarder-client-tls
           secret:
             secretName: openbao-audit-forwarder-tls
@@ -78,9 +75,6 @@ spec:
             - name: audit-forwarder-config
               mountPath: /etc/vector/config
               readOnly: true
-            - name: audit-forwarder-remote-ca
-              mountPath: /etc/vector/remote-ca
-              readOnly: true
             - name: audit-forwarder-client-tls
               mountPath: /etc/vector/client-tls
               readOnly: true
@@ -93,39 +87,49 @@ spec:
             allowPrivilegeEscalation: false
             capabilities:
               drop: ["ALL"]
+      # Storage integrado (raft). O OpenBao 2.x não tem mais o backend "file"
+      # ("unknown storage type file"). Com raft, subir para 3 réplicas depois (HA) é só
+      # mudar replicas e adicionar retry_join.
       standalone:
+        enabled: false
+      ha:
         enabled: true
-        config: |
-          ui = true
-          listener "tcp" {
-            address         = "[::]:8200"
-            cluster_address = "[::]:8201"
-            tls_cert_file   = "/openbao/tls/tls.crt"
-            tls_key_file    = "/openbao/tls/tls.key"
-            tls_min_version = "tls12"
-          }
-          storage "file" {
-            path = "/openbao/data"
-          }
-          # Audit declarado aqui, não via "bao audit enable": desde a v2.3.2 o OpenBao só
-          # aceita criar audit device pela API com unsafe_allow_api_audit_creation = true.
-          # Com dois devices, a VM de audit fora do ar não deixa o OpenBao sem audit.
-          audit "file" "stdout" {
-            description = "Cópia local (kubectl logs)"
-            options {
-              file_path = "stdout"
+        replicas: 1
+        raft:
+          enabled: true
+          setNodeId: true
+          config: |
+            ui = true
+            listener "tcp" {
+              address         = "[::]:8200"
+              cluster_address = "[::]:8201"
+              tls_cert_file   = "/openbao/tls/tls.crt"
+              tls_key_file    = "/openbao/tls/tls.key"
+              tls_min_version = "tls12"
             }
-          }
-          audit "socket" "audit-vm" {
-            description = "VM de audit, via Vector no mesmo pod (audit-forwarder.yaml)"
-            options {
-              address       = "127.0.0.1:9090"
-              socket_type   = "tcp"
-              write_timeout = "2s"
-              # O Vector pode subir depois do OpenBao; sem isso o device falha ao habilitar.
-              skip_test     = "true"
+            storage "raft" {
+              path = "/openbao/data"
             }
-          }
+            service_registration "kubernetes" {}
+            # Audit declarado aqui, não via "bao audit enable": desde a v2.3.2 o OpenBao só
+            # aceita criar audit device pela API com unsafe_allow_api_audit_creation = true.
+            # Com dois devices, a VM de audit fora do ar não deixa o OpenBao sem audit.
+            audit "file" "stdout" {
+              description = "Cópia local (kubectl logs)"
+              options {
+                file_path = "stdout"
+              }
+            }
+            audit "socket" "audit-vm" {
+              description = "VM de audit, via Vector no mesmo pod (audit-forwarder.yaml)"
+              options {
+                address       = "127.0.0.1:9090"
+                socket_type   = "tcp"
+                write_timeout = "2s"
+                # O Vector pode subir depois do OpenBao; sem isso o device falha ao habilitar.
+                skip_test     = "true"
+              }
+            }
       # Antes: NodePort 30200 (HTTP aberto em todos os nós). Agora só ClusterIP;
       # o acesso externo passa pelo Traefik em TLS passthrough com allowlist (ir.yaml).
       service:

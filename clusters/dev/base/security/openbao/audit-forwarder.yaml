@@ -13,14 +13,18 @@
 #     localhost, a VM fora do ar só enche o buffer em disco do Vector; o OpenBao segue
 #     respondendo, e o Flux continua decifrando os Secrets.
 #
-# ANTES DO DEPLOY, preencher:
-#   1. AUDIT_VM:6514 em vector.yaml (IP/DNS e porta do receptor na VM de audit);
-#   2. ca.crt em openbao-audit-remote-ca (CA que assinou o certificado do receptor na VM).
-#   Sem a CA válida o Vector não sobe, e o pod do OpenBao fica NotReady.
+# A preencher quando a VM de audit existir: AUDIT_VM:6514 em vector.yaml (IP/DNS e porta do
+# receptor). Até lá, o Vector sobe normalmente e guarda os eventos no buffer em disco.
+#
+# Confiança nos dois sentidos pela CA interna do cluster (a mesma do OpenBao):
+#   - o Vector apresenta um certificado de cliente emitido por ela (abaixo);
+#   - o receptor na VM usa um certificado de servidor emitido por ela, com o IP/DNS da VM
+#     nos SANs, e o Vector o valida com o ca.crt do mesmo Secret.
 #
 # Na VM de audit, o receptor precisa:
 #   - escutar TCP com TLS (rsyslog imtcp+gtls, Vector, Fluent Bit, syslog-ng...);
-#   - exigir certificado de cliente assinado pela CA interna do cluster (mTLS). Para exportar:
+#   - usar um certificado de servidor emitido pela CA interna e exigir certificado de cliente
+#     assinado por ela (mTLS). Para exportar a CA:
 #       kubectl -n cert-manager get secret internal-ca -o jsonpath='{.data.ca\.crt}' | base64 -d
 #   - aceitar a porta só a partir dos IPs dos nós do cluster (o Cilium faz SNAT para o IP do nó).
 # Cada linha recebida é um evento JSON do audit do OpenBao (valores sensíveis em HMAC).
@@ -58,7 +62,8 @@ data:
           enabled: true
           verify_certificate: true
           verify_hostname: true
-          ca_file: /etc/vector/remote-ca/ca.crt
+          # CA interna do cluster (vem no mesmo Secret do certificado de cliente).
+          ca_file: /etc/vector/client-tls/ca.crt
           crt_file: /etc/vector/client-tls/tls.crt
           key_file: /etc/vector/client-tls/tls.key
         # Se a VM cair, os eventos ficam aqui até ela voltar. Cheio, descarta os novos em vez
@@ -67,18 +72,6 @@ data:
           type: disk
           max_size: 1073741824 # 1 GiB
           when_full: drop_newest
----
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: openbao-audit-remote-ca
-  namespace: openbao
-data:
-  # TODO: CA que assinou o certificado do receptor na VM de audit (PEM).
-  ca.crt: |
-    -----BEGIN CERTIFICATE-----
-    PREENCHER
-    -----END CERTIFICATE-----
 ---
 # Certificado de cliente do Vector: a VM de audit só aceita quem apresenta um certificado da
 # CA interna do cluster.
