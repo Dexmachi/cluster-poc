@@ -85,6 +85,21 @@ spec:
       expression: >-
         !['rook-ceph', 'cert-manager', 'kyverno', 'openbao', 'traefik', 'velero'].exists(ns,
           request.userInfo.username.startsWith('system:serviceaccount:' + ns + ':'))
+  variables:
+    # Exceção única: execução manual do rotator de token do Flux
+    # (kubectl create job --from=cronjob/openbao-sops-token-rotator, usado por make bootstrap
+    # e make rotate-token). Só passa um Job no flux-system, filho desse CronJob, cujo pod é
+    # IDÊNTICO ao template do CronJob no cluster (mesma imagem, comando, SA e volumes). Rodar
+    # antes da hora o que o CronJob já rodaria não dá poder novo a ninguém; trocar a SA (ex.:
+    # kustomize-controller) ou o comando faz o pod divergir e o Job continua bloqueado.
+    - name: isRotatorRun
+      expression: >-
+        request.kind.kind == 'Job' && request.namespace == 'flux-system' &&
+        object.metadata.?ownerReferences.orValue([]).exists(r,
+          r.kind == 'CronJob' && r.name == 'openbao-sops-token-rotator')
   validations:
-    - expression: "false"
+    - expression: >-
+        variables.isRotatorRun &&
+        object.spec.template.spec == resource.Get('batch/v1', 'cronjobs', 'flux-system',
+          'openbao-sops-token-rotator').spec.jobTemplate.spec.template.spec
       message: "Operacao bloqueada: nao e permitido criar workloads manuais em namespaces de infraestrutura de base."
