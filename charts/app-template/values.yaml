@@ -35,6 +35,10 @@ podLabels: {}
 # A imagem precisa declarar USER numérico (ex.: USER 101) ou defina runAsUser aqui.
 podSecurityContext:
   runAsNonRoot: true
+  # UID numérico explícito: com USER por nome na imagem, o kubelet não consegue verificar o
+  # runAsNonRoot e recusa o pod. 101 é o usuário da imagem de exemplo (nginx).
+  runAsUser: 101
+  runAsGroup: 101
   seccompProfile:
     type: RuntimeDefault
 
@@ -48,6 +52,9 @@ securityContext:
 # Diretórios graváveis (emptyDir), já que o root filesystem é somente leitura.
 tmpDirs:
   - /tmp
+  # Necessários para o nginx da imagem de exemplo (cache e pid). Ajuste para a sua imagem.
+  - /var/cache/nginx
+  - /run
 
 service:
   type: ClusterIP

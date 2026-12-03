@@ -19,14 +19,19 @@ spec:
   chart:
     spec:
       chart: ./charts/app-template
+      # O chart está neste repositório: com Revision, qualquer commit que o altere é
+      # aplicado (o padrão ChartVersion só reage a mudança de "version" no Chart.yaml).
+      reconcileStrategy: Revision
       sourceRef:
         kind: GitRepository
         name: flux-system
         namespace: flux-system
   values:
+    # Imagem padrão do app-template: roda como usuário 101 na porta 8080 (a nginxdemos/hello
+    # roda como root e é recusada pelo runAsNonRoot).
     image:
-      repository: nginxdemos/hello
-      tag: plain-text
+      repository: nginxdemos/nginx-hello
+      tag: 0.3-plain-text
 
     resources:
       requests:
