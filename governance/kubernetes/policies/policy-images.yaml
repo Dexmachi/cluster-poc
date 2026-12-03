@@ -3,8 +3,10 @@
 # Na recriação, nenhuma imagem pode ser referenciada por tag mutável (latest ou sem tag):
 # o token do registry do cluster anterior vazou, e tags mutáveis podem ter sido sobrescritas.
 # Prefira digest (imagem@sha256:...).
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+#
+# Kyverno >= 1.20: ValidatingPolicy (CEL). Verificação de assinatura usa ImageValidatingPolicy (abaixo).
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
 metadata:
   name: disallow-mutable-image-tags
   annotations:
@@ -12,78 +14,67 @@ metadata:
     policies.kyverno.io/category: Supply Chain
     policies.kyverno.io/severity: medium
 spec:
-  background: true
-  rules:
-    - name: require-image-tag
-      match:
-        any:
-          - resources:
-              kinds:
-                - Pod
-      exclude:
-        any:
-          - resources:
-              namespaces:
-                - kube-system
-      validate:
-        failureAction: Enforce
-        message: "Imagens precisam de tag explícita ou digest (imagem:tag ou imagem@sha256:...)."
-        pattern:
-          spec:
-            containers:
-              - image: "*:*"
-            =(initContainers):
-              - image: "*:*"
-            =(ephemeralContainers):
-              - image: "*:*"
-    - name: disallow-latest-tag
-      match:
-        any:
-          - resources:
-              kinds:
-                - Pod
-      exclude:
-        any:
-          - resources:
-              namespaces:
-                - kube-system
-      validate:
-        failureAction: Enforce
-        message: "A tag 'latest' não é permitida. Use uma versão fixa ou digest."
-        pattern:
-          spec:
-            containers:
-              - image: "!*:latest"
-            =(initContainers):
-              - image: "!*:latest"
-            =(ephemeralContainers):
-              - image: "!*:latest"
+  validationActions: [Deny]
+  evaluation:
+    background:
+      enabled: true
+  autogen:
+    podControllers:
+      controllers: [deployments, statefulsets, daemonsets, replicasets, jobs, cronjobs]
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        resources: ["pods"]
+        operations: ["CREATE", "UPDATE"]
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values: ["kube-system"]
+  variables:
+    - name: images
+      expression: >-
+        object.spec.containers.map(c, c.image) +
+        object.spec.?initContainers.orValue([]).map(c, c.image) +
+        object.spec.?ephemeralContainers.orValue([]).map(c, c.image)
+  validations:
+    # Com digest, ou com tag no último segmento do nome (a porta de um registry,
+    # como em localhost:5000/app, não conta como tag).
+    - expression: "variables.images.all(i, i.contains('@sha256:') || i.matches(':[^/:@]+$'))"
+      message: "Imagens precisam de tag explícita ou digest (imagem:tag ou imagem@sha256:...)."
+    - expression: "variables.images.all(i, !i.endsWith(':latest'))"
+      message: "A tag 'latest' não é permitida. Use uma versão fixa ou digest."
 
 # Verificação de assinatura (cosign) das imagens do registry próprio.
 # Ative quando o CI assinar as imagens:
 #
 # ---
-# apiVersion: kyverno.io/v1
-# kind: ClusterPolicy
+# apiVersion: policies.kyverno.io/v1
+# kind: ImageValidatingPolicy
 # metadata:
 #   name: verify-own-images
 # spec:
-#   webhookTimeoutSeconds: 30
-#   rules:
-#     - name: verify-signature
-#       match:
-#         any:
-#           - resources:
-#               kinds: [Pod]
-#       verifyImages:
-#         - imageReferences:
-#             - "registry.gitlab.com/<grupo>/*"
-#           failureAction: Enforce
-#           mutateDigest: true
-#           attestors:
-#             - entries:
-#                 - keys:
-#                     publicKeys: |-
-#                       -----BEGIN PUBLIC KEY-----
-#                       <chave pública cosign do CI>
-#                       -----END PUBLIC KEY-----
+#   validationActions: [Deny]
+#   webhookConfiguration:
+#     timeoutSeconds: 30
+#   matchConstraints:
+#     resourceRules:
+#       - apiGroups: [""]
+#         apiVersions: ["v1"]
+#         resources: ["pods"]
+#         operations: ["CREATE", "UPDATE"]
+#   matchImageReferences:
+#     - glob: "registry.gitlab.com/<grupo>/*"
+#   attestors:
+#     - name: ci
+#       cosign:
+#         key:
+#           data: |
+#             -----BEGIN PUBLIC KEY-----
+#             <chave pública cosign do CI>
+#             -----END PUBLIC KEY-----
+#   validations:
+#     - expression: >-
+#         images.containers.map(image, verifyImageSignatures(image, [attestors.ci])).all(e, e > 0)
+#       message: "Imagem sem assinatura válida do CI."

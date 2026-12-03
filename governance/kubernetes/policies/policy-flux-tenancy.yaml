@@ -6,8 +6,10 @@
 # - não pode declarar outra SA (ex.: helm-controller, que é cluster-admin);
 # - não pode instalar em namespace de sistema;
 # - o histórico do Helm (Secrets) precisa ficar no namespace da app, não no flux-system.
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+#
+# Kyverno >= 1.20: ValidatingPolicy (CEL).
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
 metadata:
   name: flux-apps-tenancy
   annotations:
@@ -15,49 +17,31 @@ metadata:
     policies.kyverno.io/category: Multi-Tenancy & Security
     policies.kyverno.io/severity: high
 spec:
-  background: false
-  rules:
-    - name: helmrelease-constraints
-      match:
-        any:
-          - resources:
-              kinds:
-                - helm.toolkit.fluxcd.io/v2/HelmRelease
-              operations:
-                - CREATE
-                - UPDATE
-            subjects:
-              - kind: ServiceAccount
-                name: apps-deployer
-                namespace: flux-system
-      validate:
-        failureAction: Enforce
-        message: >-
-          HelmReleases de aplicação: não declare spec.serviceAccountName (ou use apps-deployer),
-          defina spec.targetNamespace fora dos namespaces de sistema e use
-          spec.storageNamespace igual ao targetNamespace.
-        deny:
-          conditions:
-            any:
-              - key: "{{ request.object.spec.serviceAccountName || 'apps-deployer' }}"
-                operator: NotEquals
-                value: apps-deployer
-              - key: "{{ request.object.spec.targetNamespace || '' }}"
-                operator: AnyIn
-                value:
-                  - ""
-                  - kube-system
-                  - kube-public
-                  - kube-node-lease
-                  - default
-                  - flux-system
-                  - kyverno
-                  - rook-ceph
-                  - cert-manager
-                  - traefik
-                  - openbao
-                  - velero
-                  - teleport
-              - key: "{{ request.object.spec.storageNamespace || '' }}"
-                operator: NotEquals
-                value: "{{ request.object.spec.targetNamespace || '' }}"
+  validationActions: [Deny]
+  # Depende de quem faz a requisição (request.userInfo), que não existe no scan em background.
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["helm.toolkit.fluxcd.io"]
+        apiVersions: ["v2"]
+        resources: ["helmreleases"]
+        operations: ["CREATE", "UPDATE"]
+  matchConditions:
+    - name: applied-by-apps-deployer
+      expression: "request.userInfo.username == 'system:serviceaccount:flux-system:apps-deployer'"
+  variables:
+    - name: targetNamespace
+      expression: "object.spec.?targetNamespace.orValue('')"
+  validations:
+    - expression: "object.spec.?serviceAccountName.orValue('apps-deployer') == 'apps-deployer'"
+      message: "HelmReleases de aplicação: não declare spec.serviceAccountName (ou use apps-deployer)."
+    - expression: >-
+        !(variables.targetNamespace in [
+          '', 'kube-system', 'kube-public', 'kube-node-lease', 'default', 'flux-system', 'kyverno',
+          'rook-ceph', 'cert-manager', 'traefik', 'openbao', 'velero', 'teleport'
+        ])
+      message: "HelmReleases de aplicação: defina spec.targetNamespace fora dos namespaces de sistema."
+    - expression: "object.spec.?storageNamespace.orValue('') == variables.targetNamespace"
+      message: "HelmReleases de aplicação: use spec.storageNamespace igual ao spec.targetNamespace."
