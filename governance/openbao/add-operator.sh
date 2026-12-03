@@ -32,6 +32,11 @@ fi
 
 BAO="${BAO:-bao}"
 command -v "$BAO" >/dev/null 2>&1 || BAO=vault
+if ! command -v "$BAO" >/dev/null 2>&1; then
+  echo "ERRO: CLI do OpenBao não encontrada (nem 'bao' nem 'vault' no PATH)." >&2
+  echo "Instale a CLI 'bao': https://openbao.org/docs/install/ (ex.: brew install openbao)." >&2
+  exit 1
+fi
 
 read -r -s -p "Senha inicial para $user (mín. 16 caracteres): " password
 echo

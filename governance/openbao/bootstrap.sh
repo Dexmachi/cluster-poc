@@ -19,6 +19,11 @@ set -euo pipefail
 
 BAO="${BAO:-bao}"
 command -v "$BAO" >/dev/null 2>&1 || BAO=vault
+if ! command -v "$BAO" >/dev/null 2>&1; then
+  echo "ERRO: CLI do OpenBao não encontrada (nem 'bao' nem 'vault' no PATH)." >&2
+  echo "Instale a CLI 'bao': https://openbao.org/docs/install/ (ex.: brew install openbao)." >&2
+  exit 1
+fi
 DIR="$(cd "$(dirname "$0")" && pwd)"
 
 has_path() { # $1 = saída JSON de "list", $2 = caminho com barra final
@@ -27,7 +32,13 @@ has_path() { # $1 = saída JSON de "list", $2 = caminho com barra final
 
 echo "==> Audit devices (declarados no config do servidor; ver clusters/dev/base/security/openbao)"
 # Não habilitamos via API: desde a v2.3.2 isso exige unsafe_allow_api_audit_creation = true.
-AUDITS="$($BAO audit list -format=json 2>/dev/null || echo '{}')"
+# Sem esconder o erro: se o "audit list" falhar (endereço, CA, token), mostre o motivo
+# em vez de acusar os devices.
+if ! AUDITS="$($BAO audit list -format=json 2>&1)"; then
+  echo "ERRO: '$BAO audit list' falhou (confira VAULT_ADDR, VAULT_CACERT e VAULT_TOKEN):" >&2
+  echo "$AUDITS" >&2
+  exit 1
+fi
 for dev in stdout/ audit-vm/; do
   if ! has_path "$AUDITS" "$dev"; then
     echo "ERRO: audit device $dev não está ativo. Confira o bloco audit em release.yaml e os logs do pod." >&2
