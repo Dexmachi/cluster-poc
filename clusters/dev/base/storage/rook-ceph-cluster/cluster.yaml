@@ -14,10 +14,10 @@ spec:
     image: quay.io/ceph/ceph:v19.2.0
   dataDirHostPath: /var/lib/rook
   mon:
-    count: 3
+    count: 1
     allowMultiplePerNode: false
   mgr:
-    count: 2
+    count: 1
     allowMultiplePerNode: false
     modules:
       - name: pg_autoscaler
