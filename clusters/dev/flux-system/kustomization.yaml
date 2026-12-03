@@ -69,6 +69,12 @@ patches:
       - op: add
         path: /spec/template/spec/containers/0/args/-
         value: --default-service-account=apps-deployer
+      # A cada push, cada fase espera as dependências aplicarem a revisão nova
+      # (00 -> 01 -> 03 -> 05). Com o padrão de 30s entre checagens, uma mudança numa
+      # app levava minutos para chegar ao cluster. 5s mantém a ordem e tira essa espera.
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --requeue-dependency=5s
     target:
       kind: Deployment
       name: "(kustomize-controller|helm-controller)"
