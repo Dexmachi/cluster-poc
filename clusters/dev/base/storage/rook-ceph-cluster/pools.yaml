@@ -9,7 +9,7 @@ spec:
     # 3 cópias, uma por host (failureDomain: host). requireSafeReplicaSize impede reduzir
     # para menos de 2 cópias sem querer. Cluster de teste com 1 worker: size 1 e
     # requireSafeReplicaSize: false (o Rook recusa size 1 com true).
-    size: 3
+    size: 1
     requireSafeReplicaSize: true
 ---
 apiVersion: storage.k8s.io/v1
