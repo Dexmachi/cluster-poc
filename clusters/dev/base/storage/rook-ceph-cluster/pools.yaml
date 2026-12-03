@@ -6,8 +6,10 @@ metadata:
 spec:
   failureDomain: host
   replicated:
+    # size 1 (sem réplica) só serve para o cluster de teste com 1 worker. O Rook recusa
+    # size 1 com requireSafeReplicaSize: true. Em produção: size 3 e requireSafeReplicaSize: true.
     size: 1
-    requireSafeReplicaSize: true
+    requireSafeReplicaSize: false
 ---
 apiVersion: storage.k8s.io/v1
 kind: StorageClass
