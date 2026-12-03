@@ -99,3 +99,15 @@ metadata:
   labels:
     pod-security.kubernetes.io/enforce: restricted
     pod-security.kubernetes.io/enforce-version: latest
+---
+# Criado pelo Cilium do RKE2 (Secrets de TLS do Cilium). Não roda pods; declarado aqui só
+# para fixar o PSA e deixar explícito que é namespace de plataforma (fora do onboarding).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: cilium-secrets
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest

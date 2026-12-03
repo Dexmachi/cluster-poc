@@ -44,7 +44,7 @@ spec:
       expression: >-
         !(object.metadata.name in [
           'kube-system', 'kube-public', 'kube-node-lease', 'default', 'flux-system', 'kyverno',
-          'rook-ceph', 'cert-manager', 'traefik', 'openbao', 'velero', 'teleport'
+          'rook-ceph', 'cert-manager', 'traefik', 'openbao', 'velero', 'teleport', 'cilium-secrets'
         ])
   variables:
     - name: ns
@@ -172,13 +172,13 @@ spec:
       expression: >-
         !(object.metadata.name in [
           'kube-system', 'kube-public', 'kube-node-lease', 'default', 'flux-system', 'kyverno',
-          'rook-ceph', 'cert-manager', 'traefik', 'openbao', 'velero', 'teleport'
+          'rook-ceph', 'cert-manager', 'traefik', 'openbao', 'velero', 'teleport', 'cilium-secrets'
         ])
     - name: source-not-system-namespace
       expression: >-
         !(object.metadata.labels['allow-traffic-from'] in [
           'kube-system', 'kube-public', 'kube-node-lease', 'default', 'flux-system', 'kyverno',
-          'rook-ceph', 'cert-manager', 'traefik', 'openbao', 'velero', 'teleport'
+          'rook-ceph', 'cert-manager', 'traefik', 'openbao', 'velero', 'teleport', 'cilium-secrets'
         ])
   generate:
     - expression: >-

@@ -31,7 +31,7 @@ spec:
       expression: >-
         !(object.metadata.name in [
           'kube-system', 'kube-public', 'kube-node-lease', 'default', 'flux-system', 'kyverno',
-          'rook-ceph', 'cert-manager', 'traefik', 'openbao', 'velero', 'teleport'
+          'rook-ceph', 'cert-manager', 'traefik', 'openbao', 'velero', 'teleport', 'cilium-secrets'
         ])
   mutations:
     # Só preenche os labels que não vieram no manifesto (o equivalente ao antigo "+(label)").
@@ -68,7 +68,7 @@ spec:
       expression: >-
         !(object.metadata.name in [
           'kube-system', 'kube-public', 'kube-node-lease', 'default', 'flux-system', 'kyverno',
-          'rook-ceph', 'cert-manager', 'traefik', 'openbao', 'velero', 'teleport'
+          'rook-ceph', 'cert-manager', 'traefik', 'openbao', 'velero', 'teleport', 'cilium-secrets'
         ])
   validations:
     - expression: >-
@@ -119,6 +119,7 @@ spec:
             - openbao
             - velero
             - teleport
+            - cilium-secrets
   variables:
     - name: tolerations
       expression: "object.spec.?tolerations.orValue([])"

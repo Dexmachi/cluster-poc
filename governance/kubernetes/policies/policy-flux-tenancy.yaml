@@ -40,7 +40,7 @@ spec:
     - expression: >-
         !(variables.targetNamespace in [
           '', 'kube-system', 'kube-public', 'kube-node-lease', 'default', 'flux-system', 'kyverno',
-          'rook-ceph', 'cert-manager', 'traefik', 'openbao', 'velero', 'teleport'
+          'rook-ceph', 'cert-manager', 'traefik', 'openbao', 'velero', 'teleport', 'cilium-secrets'
         ])
       message: "HelmReleases de aplicação: defina spec.targetNamespace fora dos namespaces de sistema."
     - expression: "object.spec.?storageNamespace.orValue('') == variables.targetNamespace"
@@ -76,6 +76,6 @@ spec:
     - expression: >-
         !(object.metadata.name in [
           'kube-system', 'kube-public', 'kube-node-lease', 'default', 'flux-system', 'kyverno',
-          'rook-ceph', 'cert-manager', 'traefik', 'openbao', 'velero', 'teleport'
+          'rook-ceph', 'cert-manager', 'traefik', 'openbao', 'velero', 'teleport', 'cilium-secrets'
         ])
       message: "O apps-deployer não pode criar nem alterar namespaces de sistema."

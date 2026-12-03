@@ -55,6 +55,7 @@ spec:
             - openbao
             - velero
             - teleport
+            - cilium-secrets
   matchConditions:
     # Controladores do Kubernetes (ReplicaSet, Job, CronJob, DaemonSet etc.) rodam como SAs do kube-system.
     - name: not-kube-system-controllers
