@@ -1,0 +1,49 @@
+# DNS interno (split-horizon) para nomes publicados pelo Traefik.
+#
+# O SOPS grava o endereço do OpenBao dentro de cada arquivo cifrado
+# (https://openbao.lappis.rocks/v1/transit/...), e quem decifra no cluster é o
+# kustomize-controller, de dentro de um pod. Sem isto, esse nome não resolve (ou resolve
+# para a borda, por fora) e a decriptação falha.
+#
+# Dentro do cluster, openbao.lappis.rocks passa a apontar para o Service do Traefik
+# (porta 443), que encaminha por SNI (TLS passthrough) ao OpenBao: o mesmo caminho e o
+# mesmo certificado de quem acessa de fora. A allowlist da rota aceita o IP do pod (10.42/16).
+#
+# RKE2: a configuração do CoreDNS é feita por HelmChartConfig do chart rke2-coredns.
+# "servers" substitui a lista inteira, por isso o bloco padrão do chart (v1.49) está
+# copiado abaixo; a única adição é o plugin rewrite.
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata:
+  name: rke2-coredns
+  namespace: kube-system
+spec:
+  valuesContent: |-
+    servers:
+      - zones:
+          - zone: .
+            use_tcp: true
+        port: 53
+        plugins:
+          - name: errors
+          - name: health
+            configBlock: |-
+              lameduck 10s
+          - name: ready
+          - name: rewrite
+            parameters: name exact openbao.lappis.rocks traefik-traefik.traefik.svc.cluster.local
+          - name: kubernetes
+            parameters: in-addr.arpa ip6.arpa
+            configBlock: |-
+              pods insecure
+              fallthrough in-addr.arpa ip6.arpa
+              ttl 30
+          - name: prometheus
+            parameters: 0.0.0.0:9153
+          - name: forward
+            parameters: . /etc/resolv.conf
+          - name: cache
+            parameters: 30
+          - name: loop
+          - name: reload
+          - name: loadbalance

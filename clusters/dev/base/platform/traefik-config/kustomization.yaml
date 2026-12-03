@@ -5,3 +5,4 @@ resources:
   - ir.yaml
   - middleware.yaml
   - dashboard-auth.yaml
+  - coredns-split-horizon.yaml
