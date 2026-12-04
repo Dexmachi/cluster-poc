@@ -61,13 +61,17 @@ export VAULT_ADDR=https://openbao.lappis.rocks VAULT_CACERT=$PWD/openbao-ca.crt
 bao login -method=userpass username=<usuario>
 export VAULT_TOKEN="$(bao print token)"
 
+# Secret novo, sem arquivo em texto claro: pede os valores sem eco e já grava cifrado
+make secret APP=meu-app NAME=meu-app-db KEYS="username password"
+# ou: scripts/new-secret.sh clusters/dev/apps/meu-app meu-app-tls tls.crt=@cert.pem
+
 make encrypt FILE=clusters/dev/apps/meu-app/secret.yaml
 make decrypt FILE=...      # exige sops-decrypt no OpenBao E uma chave age
 make check-secrets         # confere se nenhum segredo foi commitado em texto claro
 ```
 
 Devs só cifram, então `sops edit` num segredo existente não funciona para eles (editar exige
-decifrar). Para trocar um valor, gere o arquivo de novo e cifre.
+decifrar). Para trocar um valor, gere o arquivo de novo (`scripts/new-secret.sh -f ...`).
 
 ## Recuperação
 

@@ -28,11 +28,11 @@ o host já sai com tudo endurecido.
 | Usuário | não-root (UID/GID 101 explícito: com `USER` por nome na imagem, o kubelet recusa o pod), sem escalonamento, sem capabilities, seccomp `RuntimeDefault` |
 | Root filesystem | só leitura; `tmpDirs` monta `emptyDir` em `/tmp`, `/var/cache/nginx` e `/run` |
 | Token de SA | não montado (`automountServiceAccountToken: false`) |
-| Service | `ClusterIP` |
+| Service | `ClusterIP`; ou `NodePort` (rede interna, sem Traefik), que exige `networkPolicy.allowFromCIDRs` |
 | Ingress | desligado; quando ligado, só `websecure`, TLS do Let's Encrypt e cabeçalhos de segurança |
 | Autenticação | obrigatório escolher `ingress.auth.*` ou `ingress.public`, senão o chart não renderiza |
 | Rede | herda o `default-isolation` do onboarding; liberações só pelo `networkPolicy` |
-| Storage | PVC desligado; quando ligado, `ceph-block` RWO 5Gi |
+| Storage | PVC desligado; quando ligado, `ceph-block` RWO 5Gi (para RWX, `storageClassName: ceph-filesystem`) |
 
 ### Autenticação da rota
 
@@ -49,10 +49,30 @@ o host já sai com tudo endurecido.
 | Campo | Efeito |
 |---|---|
 | `networkPolicy.allowFromNamespaces` | namespaces que podem chamar a app (a origem também precisa liberar egress) |
+| `networkPolicy.allowFromCIDRs` | redes de fora do cluster que podem chamar a app (NodePort) |
 | `networkPolicy.egress.toNamespaces` | namespaces que a app pode chamar |
 | `networkPolicy.egress.toCIDRs` | IPs/redes fora do cluster, com portas opcionais |
 | `networkPolicy.egress.internet` | internet pública (exclui RFC 1918) |
 | `networkPolicy.egress.toFQDNs` | saída por nome de domínio (CiliumNetworkPolicy); prefira a `internet: true` |
+
+### NodePort (rede interna, sem Traefik)
+
+Para apps que não devem ter URL pública nem passar pelo Traefik:
+
+```yaml
+service:
+  type: NodePort
+  nodePort: 30007          # opcional; vazio = o Kubernetes escolhe
+networkPolicy:
+  allowFromCIDRs:          # obrigatório: quem pode chamar
+    - 10.0.0.0/24
+```
+
+O Service sai com `externalTrafficPolicy: Local`. Com o padrão `Cluster`, o kube-proxy troca o
+IP de origem pelo do nó e a NetworkPolicy recusa tudo (testado no klab-dev). Com `Local`, a
+origem chega intacta, mas **só os nós que têm um pod da app respondem**: aponte os clientes
+para eles, ou rode réplicas em todos os nós. Charts de terceiros recebem o `Local` da policy
+`nodeport-preserve-source-ip` (ver [charts de terceiros](../charts-de-terceiros.md#nodeport)).
 
 ## Como usar
 

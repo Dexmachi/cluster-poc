@@ -1,0 +1,82 @@
+# CephFS: volumes ReadWriteMany (ceph-filesystem).
+#
+# O ceph-block (RBD) é ReadWriteOnce: um volume monta em um nó por vez. Apps com vários pods
+# lendo e escrevendo o mesmo diretório (Airflow: dags, tmp, backups, great-expectations;
+# JupyterHub: storage compartilhado) precisam de RWX, que vem daqui.
+#
+# Baseado no deploy/examples/filesystem.yaml e csi/cephfs/storageclass.yaml do Rook v1.21.3.
+# Usa os mesmos OSDs do ceph-block; o que muda são os pools e os MDS (servidores de metadados).
+apiVersion: ceph.rook.io/v1
+kind: CephFilesystem
+metadata:
+  name: ceph-fs
+  namespace: rook-ceph
+spec:
+  metadataPool:
+    failureDomain: host
+    replicated:
+      # Mesma regra do builtin-blockpool (pools.yaml): 3 cópias, uma por host, em produção.
+      # Cluster de teste com 1 worker: size 1 e requireSafeReplicaSize: false.
+      size: 1
+      requireSafeReplicaSize: false
+  dataPools:
+    - name: replicated
+      failureDomain: host
+      replicated:
+        size: 1
+        requireSafeReplicaSize: false
+  # Apagar o CephFilesystem não apaga os dados: protege contra um prune acidental do Flux.
+  preserveFilesystemOnDelete: true
+  metadataServer:
+    # 1 MDS ativo + 1 em standby-replay (assume em segundos se o ativo cair).
+    activeCount: 1
+    activeStandby: true
+    # Anti-afinidade "preferred", não "required": em produção os dois MDS ficam em nós
+    # diferentes; no cluster de teste (1 worker) os dois cabem no mesmo nó, em vez de o
+    # standby ficar Pending para sempre.
+    placement:
+      podAntiAffinity:
+        preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            podAffinityTerm:
+              labelSelector:
+                matchExpressions:
+                  - key: app
+                    operator: In
+                    values: [rook-ceph-mds]
+              topologyKey: kubernetes.io/hostname
+    priorityClassName: system-cluster-critical
+---
+# Grupo de subvolumes onde o CSI cria os volumes (o nome "<filesystem>-csi" é o padrão do Rook).
+apiVersion: ceph.rook.io/v1
+kind: CephFilesystemSubVolumeGroup
+metadata:
+  name: ceph-fs-csi
+  namespace: rook-ceph
+spec:
+  name: csi
+  filesystemName: ceph-fs
+  pinning:
+    distributed: 1
+---
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: ceph-filesystem
+# Precisa bater com o Driver do CephFS (csi-drivers.yaml).
+provisioner: rook-ceph.cephfs.csi.ceph.com
+parameters:
+  clusterID: rook-ceph
+  fsName: ceph-fs
+  # Pool de dados: "<filesystem>-<nome do dataPool>".
+  pool: ceph-fs-replicated
+  csi.storage.k8s.io/provisioner-secret-name: rook-csi-cephfs-provisioner
+  csi.storage.k8s.io/provisioner-secret-namespace: rook-ceph
+  csi.storage.k8s.io/controller-expand-secret-name: rook-csi-cephfs-provisioner
+  csi.storage.k8s.io/controller-expand-secret-namespace: rook-ceph
+  csi.storage.k8s.io/controller-publish-secret-name: rook-csi-cephfs-provisioner
+  csi.storage.k8s.io/controller-publish-secret-namespace: rook-ceph
+  csi.storage.k8s.io/node-stage-secret-name: rook-csi-cephfs-node
+  csi.storage.k8s.io/node-stage-secret-namespace: rook-ceph
+reclaimPolicy: Delete
+allowVolumeExpansion: true

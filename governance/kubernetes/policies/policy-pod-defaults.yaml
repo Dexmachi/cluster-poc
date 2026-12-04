@@ -1,0 +1,176 @@
+# Padrões seguros preenchidos automaticamente nos pods de aplicação.
+#
+# Charts de terceiros (Airflow, JupyterHub, Bitnami...) raramente declaram tudo o que o PSA
+# "restricted" e a policy require-no-sa-token-automount exigem. Sem esta policy, cada chart
+# precisaria de values ou postRenderers só para repetir os mesmos campos; com ela, o cluster
+# preenche o que FALTA e o chart sobe como está.
+#
+# Regra: só preenche campo ausente. O que o manifest declarar explicitamente é respeitado
+# (e continua sendo validado pelo PSA e pelas outras policies). Nada aqui afrouxa a segurança:
+#
+#   pod        automountServiceAccountToken: false  (salvo annotation security.lappis.rocks/sa-token)
+#              securityContext.runAsNonRoot: true
+#              securityContext.seccompProfile: RuntimeDefault
+#   containers securityContext.allowPrivilegeEscalation: false
+#   (e init)   securityContext.capabilities.drop: [ALL]
+#
+# Imagem que precisa de root continua sem subir: com runAsNonRoot o kubelet recusa o
+# container ("image will run as root"), em vez de o PSA recusar o pod.
+#
+# O admission plugin de ServiceAccount do Kubernetes roda ANTES dos webhooks e já montou o
+# volume do token (kube-api-access-*) quando o pod não dizia nada. Por isso, além de gravar
+# automountServiceAccountToken: false, a última mutação remove esse volume e as montagens
+# dele; só o campo não basta. Se a remoção falhar (volume fora do lugar esperado), a
+# require-no-sa-token-automount recusa o pod, que também verifica o volume.
+#
+# Pod que precisa da API do Kubernetes: annotation security.lappis.rocks/sa-token no template
+# do pod, com a justificativa (ex.: scheduler do Airflow com KubernetesExecutor). Ver
+# policy-serviceaccount-token.yaml.
+#
+# Só nos pods, sem autogen para Deployments etc.: no template, o autogen do Kyverno lê as
+# annotations do Deployment, não as do pod, e a exceção do sa-token deixaria de funcionar.
+# Os templates não mudam (sem drift com o Flux/Helm); o PSA só emite "warning" para eles, e
+# quem é validado é o pod, depois deste preenchimento (webhooks de mutação rodam antes dos de
+# validação e do PSA).
+#
+# Kyverno >= 1.20: MutatingPolicy (CEL). ApplyConfiguration mescla os containers por nome;
+# capabilities.drop vai por JSONPatch (lista atômica).
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
+metadata:
+  name: pod-security-defaults
+  annotations:
+    policies.kyverno.io/title: Pod Security Defaults
+    policies.kyverno.io/category: Pod Security
+    policies.kyverno.io/severity: medium
+    policies.kyverno.io/description: >-
+      Preenche, quando ausentes, os campos exigidos pelo PSA restricted e o
+      automountServiceAccountToken false nos pods de aplicação.
+spec:
+  autogen:
+    podControllers:
+      controllers: []
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        resources: ["pods"]
+        operations: ["CREATE"]
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values:
+            - kube-system
+            - kube-public
+            - kube-node-lease
+            - default
+            - flux-system
+            - kyverno
+            - rook-ceph
+            - cert-manager
+            - traefik
+            - openbao
+            - velero
+            - teleport
+            - cilium-secrets
+  variables:
+    # CEL não tem índice no map(); esta lista fixa cobre até 40 containers/volumes por pod.
+    - name: idx
+      expression: "[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19,
+        20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39]"
+    - name: initContainers
+      expression: "object.spec.?initContainers.orValue([])"
+  mutations:
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          Object{
+            spec: Object.spec{
+              ?automountServiceAccountToken:
+                (has(object.spec.automountServiceAccountToken) ||
+                 object.metadata.?annotations[?'security.lappis.rocks/sa-token'].orValue('') != '')
+                ? optional.none() : optional.of(false),
+              securityContext: Object.spec.securityContext{
+                ?runAsNonRoot: object.spec.?securityContext.?runAsNonRoot.hasValue()
+                  ? optional.none() : optional.of(true),
+                ?seccompProfile: object.spec.?securityContext.?seccompProfile.hasValue()
+                  ? optional.none()
+                  : optional.of(Object.spec.securityContext.seccompProfile{type: "RuntimeDefault"})
+              },
+              containers: object.spec.containers.map(c, Object.spec.containers{
+                name: c.name,
+                securityContext: Object.spec.containers.securityContext{
+                  ?allowPrivilegeEscalation: c.?securityContext.?allowPrivilegeEscalation.hasValue()
+                    ? optional.none() : optional.of(false)
+                }
+              }),
+              ?initContainers: has(object.spec.initContainers)
+                ? optional.of(object.spec.initContainers.map(c, Object.spec.initContainers{
+                    name: c.name,
+                    securityContext: Object.spec.initContainers.securityContext{
+                      ?allowPrivilegeEscalation: c.?securityContext.?allowPrivilegeEscalation.hasValue()
+                        ? optional.none() : optional.of(false)
+                    }
+                  }))
+                : optional.none()
+            }
+          }
+    # capabilities.drop é uma lista atômica: o ApplyConfiguration não pode escrevê-la, então
+    # vai por JSONPatch. Roda depois da mutação acima, que já garantiu o securityContext de
+    # cada container.
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          variables.idx
+            .filter(i, i < size(object.spec.containers) &&
+              !object.spec.containers[i].?securityContext.?capabilities.?drop.hasValue())
+            .map(i, object.spec.containers[i].?securityContext.?capabilities.hasValue()
+              ? JSONPatch{op: "add",
+                  path: "/spec/containers/" + string(i) + "/securityContext/capabilities/drop",
+                  value: ["ALL"]}
+              : JSONPatch{op: "add",
+                  path: "/spec/containers/" + string(i) + "/securityContext/capabilities",
+                  value: {"drop": ["ALL"]}})
+          +
+          variables.idx
+            .filter(i, i < size(variables.initContainers) &&
+              !variables.initContainers[i].?securityContext.?capabilities.?drop.hasValue())
+            .map(i, variables.initContainers[i].?securityContext.?capabilities.hasValue()
+              ? JSONPatch{op: "add",
+                  path: "/spec/initContainers/" + string(i) + "/securityContext/capabilities/drop",
+                  value: ["ALL"]}
+              : JSONPatch{op: "add",
+                  path: "/spec/initContainers/" + string(i) + "/securityContext/capabilities",
+                  value: {"drop": ["ALL"]}})
+    # Token: com automountServiceAccountToken false, tira o volume kube-api-access-* que o
+    # admission plugin de ServiceAccount já tinha injetado (ele roda antes dos webhooks).
+    # O plugin acrescenta a montagem no fim de volumeMounts de cada container.
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          object.spec.?automountServiceAccountToken.orValue(true) != false ? [] :
+          variables.idx
+            .filter(i, i < size(object.spec.containers) &&
+              size(object.spec.containers[i].?volumeMounts.orValue([])) > 0 &&
+              object.spec.containers[i].volumeMounts[size(object.spec.containers[i].volumeMounts) - 1]
+                .name.startsWith('kube-api-access-'))
+            .map(i, JSONPatch{op: "remove",
+              path: "/spec/containers/" + string(i) + "/volumeMounts/" +
+                string(size(object.spec.containers[i].volumeMounts) - 1)})
+          +
+          variables.idx
+            .filter(i, i < size(variables.initContainers) &&
+              size(variables.initContainers[i].?volumeMounts.orValue([])) > 0 &&
+              variables.initContainers[i].volumeMounts[size(variables.initContainers[i].volumeMounts) - 1]
+                .name.startsWith('kube-api-access-'))
+            .map(i, JSONPatch{op: "remove",
+              path: "/spec/initContainers/" + string(i) + "/volumeMounts/" +
+                string(size(variables.initContainers[i].volumeMounts) - 1)})
+          +
+          variables.idx
+            .filter(i, i < size(object.spec.?volumes.orValue([])) &&
+              object.spec.volumes[i].name.startsWith('kube-api-access-') &&
+              object.spec.volumes[i].?projected.?sources.orValue([])
+                .exists(s, s.?serviceAccountToken.hasValue()))
+            .map(i, JSONPatch{op: "remove", path: "/spec/volumes/" + string(i)})

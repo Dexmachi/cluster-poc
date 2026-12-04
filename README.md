@@ -30,6 +30,7 @@ flowchart TD
         RookOp[Rook-Ceph Operator]
         CephCluster[Ceph Cluster - Squid v19.2]
         RBD[Ceph Block Pool - RWO / ceph-block]
+        CephFS[CephFS - RWX / ceph-filesystem]
     end
 
     subgraph Access [Acesso Seguro & Auditoria - Out-of-Band]
@@ -58,10 +59,12 @@ flowchart TD
     Phase01 -->|03-platform| Edge
     RookOp -->|02-storage-cluster| CephCluster
     CephCluster --> RBD
+    CephCluster --> CephFS
     CephCluster -->|04-security| Phase04
     CephCluster & Edge -->|05-apps| Phase05
     RBD -.->|PVC RBD 5Gi| OpenBao
     RBD -.-> PVC
+    CephFS -.->|RWX| PVC
     Traefik -.->|IngressRoute| Apps
     Teleport -.->|Acesso Seguro & Auditado| GitOps & ClusterK8s
 ```
@@ -74,7 +77,7 @@ flowchart TD
 | :--- | :--- | :--- | :--- | :--- |
 | **00** | `00-governance-baseline` | `governance/kubernetes/baseline` | PSA, RBAC de plataforma | Nível de Pod Security de cada namespace, RBAC de plataforma e a SA restrita do Flux para apps. Primeira fase aplicada. |
 | **01** | `01-governance`, `01-governance-policies` | `clusters/dev/base/platform/governance`, `governance/kubernetes/policies` | **Cert-Manager**, **Kyverno** | Emissão de certificados; políticas do Kyverno (CEL): onboarding automático de namespaces (PSA, NetworkPolicy, RBAC) e regras de segurança. |
-| **02** | `02-storage-operator`, `02-storage-cluster` | `clusters/dev/base/storage/rook-ceph-*` | **Rook-Ceph** (Squid v19.2.0) | Storage em bloco replicado (`ceph-block`, RBD) para os PVCs do OpenBao e das apps. Sem object store (o S3 do Velero será o RustFS, fora do cluster). |
+| **02** | `02-storage-operator`, `02-storage-cluster` | `clusters/dev/base/storage/rook-ceph-*` | **Rook-Ceph** (Squid v19.2.0) | Storage replicado para os PVCs do OpenBao e das apps: `ceph-block` (RBD, RWO, padrão) e `ceph-filesystem` (CephFS, RWX). Sem object store (o S3 do Velero será o RustFS, fora do cluster). |
 | **03** | `03-platform`, `03-platform-config` | `clusters/dev/base/platform/traefik`, `clusters/dev/base/platform/traefik-config` | **Traefik Proxy**, ClusterIssuers, CoreDNS split-horizon | Ingress Controller, roteamento HTTP/HTTPS L7 via `IngressRoute`, terminação TLS, integração com borda e DNS interno do `openbao.lappis.rocks`. |
 | **04** | `04-security` | `clusters/dev/base/security` | **OpenBao**, **Teleport agent** (Velero desligado) | Cofre em HA (raft) com Transit Engine para o SOPS, audit enviado à VM de audit, token de decriptação de vida curta para o Flux e agente de acesso do Teleport. |
 | **05** | `05-apps` | `clusters/dev/apps` | Templates e Workloads | Aplicações de negócio com segregação de rede automática e PVCs em Ceph Block. |
@@ -148,7 +151,7 @@ flowchart TD
         │   │   └── traefik-config/           # Dashboard, middlewares, ClusterIssuer & CoreDNS split-horizon
         │   ├── storage/
         │   │   ├── rook-ceph-operator/       # HelmRelease do Rook Operator
-        │   │   └── rook-ceph-cluster/        # CephCluster, StorageClass ceph-block & drivers CSI
+        │   │   └── rook-ceph-cluster/        # CephCluster, StorageClasses ceph-block e ceph-filesystem, drivers CSI
         │   └── security/
         │       ├── openbao/                  # OpenBao (HA raft), TLS interno, rotator e audit (Vector)
         │       ├── velero/                   # Velero (DESLIGADO até existir o RustFS)
@@ -190,7 +193,8 @@ Namespaces de sistema (`kube-system`, `kube-public`, `kube-node-lease`, `default
 
 ### B. Storage Unificado com Rook-Ceph
 * **Block Storage (`ceph-block`):** RWO provisionado via RBD, 3 réplicas (uma por host). Utilizado pelo OpenBao e bancos de dados.
-* **CSI:** no Rook 1.21 os drivers são do ceph-csi-operator; o `Driver` RBD e o RBAC dos plugins ficam em `rook-ceph-cluster/csi-*.yaml`.
+* **Filesystem (`ceph-filesystem`):** RWX via CephFS (1 MDS ativo + 1 standby-replay), para volumes compartilhados entre pods (Airflow, JupyterHub).
+* **CSI:** no Rook 1.21 os drivers são do ceph-csi-operator; os `Driver` RBD e CephFS e o RBAC dos plugins ficam em `rook-ceph-cluster/csi-*.yaml`.
 * **cephcsi fixado em v3.17.0:** a v3.18 exige CPU x86-64-v3 (AVX2), que o lappis2 não tem. Detalhes em [`docs/ferramentas/rook-ceph.md`](docs/ferramentas/rook-ceph.md).
 
 ### C. Segurança Zero-Trust com SOPS + Shamir Secret Sharing

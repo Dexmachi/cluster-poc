@@ -5,8 +5,8 @@
 # operador e as CRDs, mas não cria esses CRs: o deploy/examples/operator.yaml do Rook cria.
 # Sem o Driver do RBD, nenhum provisionador roda e todo PVC de ceph-block fica Pending.
 #
-# Valores copiados do deploy/examples/operator.yaml do Rook v1.21.3. Só o RBD
-# (ceph-block): CephFS não é usado no POC.
+# Valores copiados do deploy/examples/operator.yaml do Rook v1.21.3: RBD (ceph-block, RWO)
+# e CephFS (ceph-filesystem, RWX, ver filesystem.yaml).
 apiVersion: csi.ceph.io/v1
 kind: OperatorConfig
 metadata:
@@ -39,6 +39,21 @@ metadata:
   namespace: rook-ceph
 spec:
   fsGroupPolicy: File
+  nodePlugin:
+    updateStrategy:
+      type: RollingUpdate
+  controllerPlugin: {}
+---
+apiVersion: csi.ceph.io/v1
+kind: Driver
+metadata:
+  # Precisa bater com o provisioner da StorageClass ceph-filesystem (filesystem.yaml).
+  name: rook-ceph.cephfs.csi.ceph.com
+  namespace: rook-ceph
+spec:
+  fsGroupPolicy: File
+  # Cliente CephFS do kernel do nó (mais rápido que o ceph-fuse).
+  cephFsClientType: kernel
   nodePlugin:
     updateStrategy:
       type: RollingUpdate

@@ -1,3 +1,10 @@
+{{- $svc := .Values.service }}
+{{- if and (eq $svc.type "NodePort") (not (.Values.networkPolicy | default dict).allowFromCIDRs) }}
+{{- fail "service.type NodePort exige networkPolicy.allowFromCIDRs: o default-isolation do namespace bloqueia origens de fora do cluster. Liste as redes que podem acessar (ex.: a da VPN)." }}
+{{- end }}
+{{- if not (has $svc.type (list "ClusterIP" "NodePort")) }}
+{{- fail "service.type precisa ser ClusterIP ou NodePort." }}
+{{- end }}
 apiVersion: v1
 kind: Service
 metadata:
@@ -5,11 +12,17 @@ metadata:
   labels:
     {{- include "app-template.labels" . | nindent 4 }}
 spec:
-  type: {{ .Values.service.type }}
+  type: {{ $svc.type }}
+  {{- if eq $svc.type "NodePort" }}
+  externalTrafficPolicy: {{ $svc.externalTrafficPolicy | default "Local" }}
+  {{- end }}
   ports:
-    - port: {{ .Values.service.port }}
-      targetPort: {{ .Values.service.targetPort | default .Values.service.port }}
+    - port: {{ $svc.port }}
+      targetPort: {{ $svc.targetPort | default $svc.port }}
       protocol: TCP
-      name: {{ .Values.service.name | default "http" }}
+      name: {{ $svc.name | default "http" }}
+      {{- if and (eq $svc.type "NodePort") $svc.nodePort }}
+      nodePort: {{ $svc.nodePort }}
+      {{- end }}
   selector:
     {{- include "app-template.selectorLabels" . | nindent 4 }}

@@ -5,7 +5,8 @@
 - **Ceph:** sistema de storage distribuído. Junta os discos dos nós num pool e replica os dados
   entre eles.
 - **Rook:** operador que instala e mantém o Ceph dentro do Kubernetes.
-- **ceph-csi:** driver que cria e monta os volumes RBD quando um PVC pede `ceph-block`.
+- **ceph-csi:** driver que cria e monta os volumes quando um PVC pede `ceph-block` (RBD) ou
+  `ceph-filesystem` (CephFS).
 
 ## Por que está aqui
 
@@ -19,8 +20,9 @@ bancos das apps gravam aqui.
 | Operador (Rook v1.21.3) | `clusters/dev/base/storage/rook-ceph-operator/operator.yaml` |
 | CephCluster (Ceph v19.2.0) | `clusters/dev/base/storage/rook-ceph-cluster/cluster.yaml` |
 | Pool e StorageClass `ceph-block` | `clusters/dev/base/storage/rook-ceph-cluster/pools.yaml` |
-| Driver CSI RBD (ceph-csi-operator) | `clusters/dev/base/storage/rook-ceph-cluster/csi-drivers.yaml` |
-| RBAC dos plugins CSI | `clusters/dev/base/storage/rook-ceph-cluster/csi-rbac.yaml` |
+| CephFS e StorageClass `ceph-filesystem` | `clusters/dev/base/storage/rook-ceph-cluster/filesystem.yaml` |
+| Drivers CSI RBD e CephFS (ceph-csi-operator) | `clusters/dev/base/storage/rook-ceph-cluster/csi-drivers.yaml` |
+| RBAC dos plugins CSI | `clusters/dev/base/storage/rook-ceph-cluster/csi-rbac.yaml` (RBD) e `csi-rbac-cephfs.yaml` (CephFS) |
 
 Fases `02-storage-operator` e `02-storage-cluster`.
 
@@ -35,15 +37,20 @@ Fases `02-storage-operator` e `02-storage-cluster`.
 - **Dashboard** do Ceph com TLS.
 - **StorageClass `ceph-block`:** padrão do cluster, RWO, ext4, `reclaimPolicy: Delete`,
   expansão de volume ligada.
-- **Só RBD.** O object store (RGW/S3) e o CephFS foram removidos.
+- **StorageClass `ceph-filesystem`:** CephFS, **RWX** (vários pods, em nós diferentes, montando o
+  mesmo volume). Para apps como Airflow (dags, tmp, backups) e JupyterHub (storage
+  compartilhado). Filesystem `ceph-fs` com 1 MDS ativo + 1 standby-replay, anti-afinidade
+  preferencial entre eles. Usa os mesmos OSDs do `ceph-block`.
+- **Sem object store (RGW/S3):** foi removido; S3 vem do RustFS (ver [Velero](velero.md)).
 
 ### CSI no Rook 1.21
 
 No Rook 1.21 os drivers CSI são gerenciados pelo **ceph-csi-operator**. Por isso:
 
-- o operador sozinho não cria driver nenhum: o `Driver` `rook-ceph.rbd.csi.ceph.com` e o
-  `OperatorConfig` ficam em `csi-drivers.yaml`;
-- as SAs e o RBAC dos plugins ficam em `csi-rbac.yaml` (iguais ao `csi-operator.yaml` oficial);
+- o operador sozinho não cria driver nenhum: os `Driver` `rook-ceph.rbd.csi.ceph.com` e
+  `rook-ceph.cephfs.csi.ceph.com` e o `OperatorConfig` ficam em `csi-drivers.yaml`;
+- as SAs e o RBAC dos plugins ficam em `csi-rbac.yaml` (RBD) e `csi-rbac-cephfs.yaml` (CephFS),
+  iguais ao `csi-operator.yaml` oficial;
 - o prefixo das SAs precisa ser `ceph-csi-` (`csiServiceAccountPrefix` em `operator.yaml`).
 
 ### cephcsi fixado em v3.17.0
@@ -58,7 +65,7 @@ A v3.17.0 (EL9) roda em x86-64-v2. Só suba a versão quando todas as lâminas s
 
 ```bash
 make ceph-status
-kubectl -n rook-ceph get cephcluster,cephblockpool
+kubectl -n rook-ceph get cephcluster,cephblockpool,cephfilesystem
 kubectl get pvc -A
 ```
 
@@ -66,8 +73,8 @@ kubectl get pvc -A
 
 Com menos de 3 nós de storage, o cluster não fica saudável com os valores de produção. Para
 um lab de 1 nó: `mon.count: 1` e `allowMultiplePerNode: true` em `cluster.yaml`, e
-`size: 1` com `requireSafeReplicaSize: false` em `pools.yaml` (o Rook recusa `size: 1` com
-`true`). Não envie esses valores para o Git de produção.
+`size: 1` com `requireSafeReplicaSize: false` em `pools.yaml` e nos dois pools de
+`filesystem.yaml` (o Rook recusa `size: 1` com `true`). Não envie esses valores para o Git de produção.
 
 ## Avisos conhecidos
 

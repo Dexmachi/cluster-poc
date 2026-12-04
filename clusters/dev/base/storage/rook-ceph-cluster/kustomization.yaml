@@ -5,3 +5,5 @@ resources:
   - pools.yaml
   - csi-rbac.yaml
   - csi-drivers.yaml
+  - csi-rbac-cephfs.yaml
+  - filesystem.yaml

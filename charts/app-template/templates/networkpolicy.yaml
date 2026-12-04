@@ -4,7 +4,7 @@ que já nega ingress e egress por padrão. NetworkPolicies são aditivas: aqui s
 */ -}}
 {{- $np := .Values.networkPolicy | default dict }}
 {{- $egress := $np.egress | default dict }}
-{{- $hasIngress := $np.allowFromNamespaces }}
+{{- $hasIngress := or $np.allowFromNamespaces $np.allowFromCIDRs }}
 {{- $hasEgress := or $egress.toNamespaces $egress.toCIDRs $egress.internet }}
 {{- if or $hasIngress $hasEgress }}
 apiVersion: networking.k8s.io/v1
@@ -26,12 +26,26 @@ spec:
     {{- end }}
   {{- if $hasIngress }}
   ingress:
+    {{- with $np.allowFromNamespaces }}
     - from:
-        {{- range $np.allowFromNamespaces }}
+        {{- range . }}
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: {{ . | quote }}
         {{- end }}
+    {{- end }}
+    {{- with $np.allowFromCIDRs }}
+    # Origens de fora do cluster (NodePort). A porta é a do container: a NetworkPolicy
+    # é avaliada depois do DNAT do Service.
+    - from:
+        {{- range . }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        - port: {{ $.Values.service.targetPort | default $.Values.service.port }}
+          protocol: TCP
+    {{- end }}
   {{- end }}
   {{- if $hasEgress }}
   egress:

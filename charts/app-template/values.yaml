@@ -57,10 +57,21 @@ tmpDirs:
   - /run
 
 service:
+  # ClusterIP (padrão): só dentro do cluster; para fora, use o ingress (Traefik).
+  # NodePort: acesso pela rede interna direto nos nós, sem Traefik e sem URL pública. Exige
+  # networkPolicy.allowFromCIDRs (quem pode chamar), senão o chart não renderiza: o
+  # default-isolation do namespace bloqueia qualquer origem de fora do cluster.
   type: ClusterIP
   port: 80
   targetPort: 8080
   name: http
+  # Porta fixa nos nós (30000-32767). Vazio = o Kubernetes escolhe.
+  nodePort: ~
+  # Só para NodePort. "Local" preserva o IP de quem chama, que é o que a NetworkPolicy
+  # (allowFromCIDRs) compara. Com "Cluster", o kube-proxy troca a origem pelo IP do nó e a
+  # policy recusa tudo (testado no klab-dev). Consequência do "Local": só respondem os nós que
+  # têm um pod da app; aponte os clientes para eles (ou rode réplicas em todos os nós).
+  externalTrafficPolicy: Local
 
 # Ingress via Traefik IngressRoute (somente HTTPS).
 #
@@ -118,6 +129,10 @@ networkPolicy:
   # O namespace de origem também precisa liberar a saída (egress.toNamespaces do lado dele).
   allowFromNamespaces: []
     # - app-a
+  # Redes de fora do cluster que podem chamar a app na porta do container (targetPort).
+  # Obrigatório com service.type NodePort. Ex.: a rede da VPN ou do escritório.
+  allowFromCIDRs: []
+    # - 10.0.0.0/24
   egress:
     # Namespaces que esta app pode chamar diretamente.
     toNamespaces: []

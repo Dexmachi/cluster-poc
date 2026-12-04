@@ -4,6 +4,8 @@ resources:
   - policy-layers.yaml
   - policy-onboarding.yaml
   - policy-pod-security.yaml
+  - policy-pod-defaults.yaml
+  - policy-nodeport.yaml
   - policy-serviceaccount-token.yaml
   - policy-flux-tenancy.yaml
   - policy-ingress-auth.yaml
