@@ -2,6 +2,7 @@
 
 Como as ferramentas trabalham juntas. Cada ferramenta tem a própria página em
 [ferramentas/](ferramentas/README.md).
+Para instalar uma ferramenta de plataforma nova, veja [Ferramenta nova](nova-ferramenta.md).
 
 1. [Bootstrap do zero](#1-bootstrap-do-zero)
 2. [Mudança no Git até o cluster (GitOps)](#2-mudança-no-git-até-o-cluster-gitops)

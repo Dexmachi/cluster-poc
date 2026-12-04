@@ -9,6 +9,7 @@ regras ficam em [`governance/`](../governance/README.md).
 | [Fluxos](fluxos.md) | Como as peças trabalham juntas: bootstrap, GitOps, deploy de app, segredos, tráfego, audit, acesso de pessoas, recuperação |
 | [Ferramentas](ferramentas/README.md) | Uma página por ferramenta: o que faz, onde está configurada, como operar e o que falta |
 | [Charts de terceiros](charts-de-terceiros.md) | Como subir Airflow, JupyterHub e outros charts: o que o cluster resolve sozinho, NodePort, tokens, segredos e o Airflow traduzido do ArgoCD |
+| [Ferramenta nova](nova-ferramenta.md) | Padrão para instalar uma ferramenta de plataforma (operador, monitoramento, S3...): fase, namespace, policies, rede, segredos, RBAC, CRDs, teste e checklist |
 
 ## Mapa rápido
 

@@ -3,6 +3,8 @@
 Cada ferramenta tem uma página com: o que é, por que está aqui, onde está configurada, como
 funciona neste cluster, como operar e o que ainda falta.
 
+Para instalar uma ferramenta nova seguindo o mesmo padrão, veja [Ferramenta nova](../nova-ferramenta.md).
+
 ## No cluster (gerenciadas pelo Flux)
 
 | Ferramenta | Camada | Fase | Namespace | Versão | Em uma frase |
